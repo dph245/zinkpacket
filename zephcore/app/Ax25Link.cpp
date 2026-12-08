@@ -9,6 +9,17 @@ bool sameAddress(const ax25_address &a, const ax25_address &b)
 	return a.ssid == b.ssid && a.callsign_length == b.callsign_length &&
 		memcmp(a.callsign, b.callsign, a.callsign_length) == 0;
 }
+
+uint8_t nextSequence(uint8_t seq)
+{
+	return (seq + 1) & 7;
+}
+
+uint32_t timeLeft(uint32_t now, uint32_t started, uint32_t interval)
+{
+	const uint32_t elapsed = now - started;
+	return elapsed < interval ? interval - elapsed : 0;
+}
 }
 
 bool Ax25Link::configure(const ax25_address &address)
@@ -27,6 +38,8 @@ bool Ax25Link::configure(const ax25_address &address)
 	peer = {};
 	lastResult = Result::None;
 	sentAttempts = 0;
+	rxAvailable = false;
+	sentData = repeatedData = receivedData = duplicateData = 0;
 	return true;
 }
 
@@ -40,6 +53,16 @@ bool Ax25Link::emit(const ax25_address &to, ax25_frame_type type, bool command, 
 	frame.addresses[1].address_flag = !command;
 	frame.control.type = type;
 	frame.control.poll_final = pf;
+	if (type == AX25_I || type == AX25_RR || type == AX25_RNR || type == AX25_REJ) {
+		frame.control.receive_sequence = vr;
+	}
+	if (type == AX25_I) {
+		frame.control.send_sequence = va;
+		frame.pid[0] = 0xf0;
+		frame.pid_length = 1;
+		frame.information = txData;
+		frame.information_length = txLength;
+	}
 	return send(frame, command);
 }
 
@@ -51,30 +74,176 @@ bool Ax25Link::connect(const ax25_address &address)
 	current = State::Connecting;
 	lastResult = Result::None;
 	sentAttempts = 0;
-	queued = true;
+	queued = Tx::Control;
 	return true;
 }
 
 bool Ax25Link::disconnect()
 {
-	if (current != State::Up || !emit(peer, AX25_DISC, true, true)) return false;
-	current = State::Disconnecting;
-	lastResult = Result::None;
+	if (current != State::Up) return false;
+	cancelQueued();
+	if (!emit(peer, AX25_DISC, true, true)) {
+		finish(State::Down, Result::TxFailed);
+		return false;
+	}
+	finish(State::Disconnecting, Result::None);
 	sentAttempts = 0;
-	queued = true;
+	queued = Tx::Control;
 	return true;
+}
+
+void Ax25Link::cancelQueued()
+{
+	if (waitingForTx()) cancel();
+	queued = Tx::None;
 }
 
 void Ax25Link::finish(State state, Result result)
 {
-	if (queued) cancel();
-	queued = false;
+	cancelQueued();
 	t1Running = false;
+	replyPending = replyFinal = false;
+	vs = va = vr = 0;
+	txLength = recoveryCount = 0;
+	pollOutstanding = peerBusy = localBusy = rejectSent = receivedInSequence = false;
 	current = state;
 	lastResult = result;
 }
 
-void Ax25Link::receive(const ax25_frame &frame)
+bool Ax25Link::queueData()
+{
+	if (!emit(peer, AX25_I, true, false)) return false;
+	queued = Tx::Data;
+	t1Running = false;
+	return true;
+}
+
+bool Ax25Link::queuePoll()
+{
+	if (!emit(peer, localBusy ? AX25_RNR : AX25_RR, true, true)) return false;
+	queued = Tx::Poll;
+	t1Running = false;
+	return true;
+}
+
+bool Ax25Link::sendData(const uint8_t *data, size_t length)
+{
+	if (current != State::Up || waitingForTx() || pollOutstanding || txLength ||
+	    !length || length > MaxInfo) return false;
+	memcpy(txData, data, length);
+	txLength = length;
+	recoveryCount = 0;
+	if (peerBusy ? queuePoll() : queueData()) return true;
+	txLength = 0;
+	return false;
+}
+
+bool Ax25Link::readData(uint8_t *data, size_t capacity, size_t &length, bool &more, uint32_t now)
+{
+	if (!rxAvailable || !capacity) return false;
+	const size_t left = rxLength - rxOffset;
+	length = left < capacity ? left : capacity;
+	memcpy(data, rxData + rxOffset, length);
+	rxOffset += length;
+	more = rxOffset < rxLength;
+	rxAvailable = more;
+	if (!more && localBusy) {
+		localBusy = false;
+		immediateReply(AX25_RR, false, now);
+	}
+	return true;
+}
+
+void Ax25Link::scheduleReply(ax25_frame_type type, bool final, uint32_t now)
+{
+	if (!replyPending) t2Started = now;
+	replyPending = true;
+	replyFinal |= final;
+	replyType = type;
+}
+
+void Ax25Link::immediateReply(ax25_frame_type type, bool final, uint32_t now)
+{
+	if (emit(peer, type, false, final || replyFinal)) {
+		replyPending = replyFinal = false;
+	} else {
+		scheduleReply(type, final, now);
+	}
+}
+
+void Ax25Link::acknowledge(uint8_t nr)
+{
+	if (nr == va) return;
+	va = nr;
+	txLength = recoveryCount = 0;
+	if (queued == Tx::Data || (queued == Tx::Poll && !pollOutstanding)) cancelQueued();
+	if (!pollOutstanding) t1Running = false;
+}
+
+void Ax25Link::receiveInformation(const ax25_frame &frame, uint32_t now)
+{
+	const auto ns = frame.control.send_sequence;
+	const bool poll = frame.control.poll_final;
+	if (ns == vr && !rxAvailable) {
+		if (frame.information_length) memcpy(rxData, frame.information, frame.information_length);
+		rxLength = frame.information_length;
+		rxOffset = 0;
+		rxAvailable = receivedInSequence = true;
+		++receivedData;
+		vr = nextSequence(vr);
+		rejectSent = false;
+		if (poll) immediateReply(AX25_RR, true, now);
+		else scheduleReply(AX25_RR, false, now);
+	} else if (receivedInSequence && nextSequence(ns) == vr) {
+		++duplicateData;
+		immediateReply(localBusy ? AX25_RNR : AX25_RR, poll, now);
+	} else if (ns == vr || localBusy) {
+		localBusy = true;
+		immediateReply(AX25_RNR, poll, now);
+	} else if (!rejectSent || poll) {
+		rejectSent = true;
+		immediateReply(AX25_REJ, poll, now);
+	}
+}
+
+void Ax25Link::receiveSupervisory(const ax25_control &control, bool command, uint32_t now)
+{
+	const bool wasBusy = peerBusy;
+	peerBusy = control.type == AX25_RNR;
+	if (command && control.poll_final) immediateReply(localBusy ? AX25_RNR : AX25_RR, true, now);
+
+	if (peerBusy && queued == Tx::Data) {
+		cancelQueued();
+		recoveryCount = 0;
+		if (!queuePoll()) finish(State::Down, Result::TxFailed);
+		return;
+	}
+
+	if (!command && control.poll_final) {
+		if (queued == Tx::Poll) cancelQueued();
+		pollOutstanding = false;
+		if (peerBusy) {
+			// A live but busy peer can be polled again at the existing T1 deadline.
+			recoveryCount = 0;
+			t1Running = dataPending();
+		} else {
+			t1Running = false;
+			if (dataPending() && !queueData()) finish(State::Down, Result::TxFailed);
+		}
+		return;
+	}
+	if (peerBusy || pollOutstanding || waitingForTx() || !dataPending()) return;
+
+	if (va == vs) {
+		if (!queueData()) finish(State::Down, Result::TxFailed);
+	} else if (control.type == AX25_REJ || wasBusy) {
+		if (recoveryCount >= N2) finish(State::Down, Result::Timeout);
+		else if (!queueData()) finish(State::Down, Result::TxFailed);
+		else ++recoveryCount;
+	}
+}
+
+void Ax25Link::receive(const ax25_frame &frame, uint32_t now)
 {
 	const auto &source = frame.addresses[1];
 	const auto &destination = frame.addresses[0];
@@ -87,7 +256,8 @@ void Ax25Link::receive(const ax25_frame &frame)
 	if (destination.address_flag) {
 		if (type == AX25_SABM) {
 			const bool accept = current == State::Down || (samePeer && current != State::Disconnecting);
-			if (emit(source, accept ? AX25_UA : AX25_DM, false, pf) && current == State::Down) {
+			if (emit(source, accept ? AX25_UA : AX25_DM, false, pf) && accept &&
+			    current != State::Connecting) {
 				peer = source;
 				sentAttempts = 0;
 				finish(State::Up, Result::Connected);
@@ -98,11 +268,28 @@ void Ax25Link::receive(const ax25_frame &frame)
 				finish(State::Down, Result::Released);
 			}
 		}
+		if (type == AX25_SABM || type == AX25_DISC) return;
+	}
+
+	if (current == State::Up && samePeer) {
+		const bool command = destination.address_flag;
+		const auto nr = frame.control.receive_sequence;
+		if (type == AX25_DM && !command && pf && pollOutstanding) {
+			finish(State::Down, Result::Released);
+		} else if (type == AX25_I && command && frame.pid_length == 1 && frame.pid[0] == 0xf0 &&
+			   frame.information_length <= MaxInfo && (nr == va || nr == vs)) {
+			acknowledge(nr);
+			receiveInformation(frame, now);
+		} else if ((type == AX25_RR || type == AX25_RNR || type == AX25_REJ) &&
+			   (nr == va || nr == vs) && (command || !pf || pollOutstanding)) {
+			acknowledge(nr);
+			receiveSupervisory(frame.control, command, now);
+		}
 		return;
 	}
 
 	// A Final can also acknowledge the preceding attempt while a retry waits for CAD.
-	if (!samePeer || !pf || !sentAttempts) return;
+	if (destination.address_flag || !samePeer || !pf || !sentAttempts) return;
 	if (current == State::Connecting && (type == AX25_UA || type == AX25_DM)) {
 		finish(type == AX25_UA ? State::Up : State::Down,
 		       type == AX25_UA ? Result::Connected : Result::Refused);
@@ -113,31 +300,54 @@ void Ax25Link::receive(const ax25_frame &frame)
 
 void Ax25Link::txComplete(bool sent, uint32_t now)
 {
-	if (!queued) return;
-	queued = false;
+	const auto sentFrame = queued;
+	if (sentFrame == Tx::None) return;
+	queued = Tx::None;
 	if (!sent) {
 		finish(State::Down, Result::TxFailed);
 		return;
 	}
-	++sentAttempts;
+	if (sentFrame == Tx::Data) {
+		++sentData;
+		if (va == vs) vs = nextSequence(vs);
+		else ++repeatedData;
+	} else if (sentFrame == Tx::Poll) {
+		pollOutstanding = true;
+	} else {
+		++sentAttempts;
+	}
 	t1Started = now;
 	t1Running = true;
 }
 
 uint32_t Ax25Link::remaining(uint32_t now) const
 {
-	const uint32_t elapsed = now - t1Started;
-	return t1Running && elapsed < T1Ms ? T1Ms - elapsed : 0;
+	return t1Running ? timeLeft(now, t1Started, T1Ms) : 0;
+}
+
+uint32_t Ax25Link::nextWake(uint32_t now) const
+{
+	const uint32_t t1 = t1Running ? remaining(now) : NoWake;
+	const uint32_t t2 = replyPending ? timeLeft(now, t2Started, T2Ms) : NoWake;
+	return t1 < t2 ? t1 : t2;
 }
 
 void Ax25Link::expire(uint32_t now)
 {
-	if (!t1Running || remaining(now) != 0) return;
+	if (replyPending && !timeLeft(now, t2Started, T2Ms)) {
+		t2Started = now; // If the shared queue is full, keep the pending response.
+		immediateReply(replyType, replyFinal, now);
+	}
+	if (!t1Running || remaining(now)) return;
 	t1Running = false;
-	if (sentAttempts > N2) {
+	if (current == State::Up) {
+		if (recoveryCount >= N2) finish(State::Down, Result::Timeout);
+		else if (!queuePoll()) finish(State::Down, Result::TxFailed);
+		else ++recoveryCount;
+	} else if (sentAttempts > N2) {
 		finish(State::Down, Result::Timeout);
 	} else if (emit(peer, current == State::Connecting ? AX25_SABM : AX25_DISC, true, true)) {
-		queued = true;
+		queued = Tx::Control;
 	} else {
 		finish(State::Down, Result::TxFailed);
 	}

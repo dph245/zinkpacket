@@ -21,3 +21,4 @@ restructure; most describe decisions taken earlier. The system view is in [../DE
 | [0015](0015-forwarder-role.md) | Forwarder role: two radios, one node, forward only (never repeat); `prefs_b.json` and `fwd` rules |
 | [0016](0016-sx126x-on-shared-lora-radio.md) | The native radios (SX126x, LR11xx, LR20xx) run on upstream's `lora_radio.c`: generic hooks in patch 0021, ZephCore operations in `lora_radio_zc.c` |
 | [0017](0017-ax25-link-ownership.md) | One AX.25 owner and T1 tied to the exact Dispatcher TX completion |
+| [0018](0018-ax25-data-window.md) | Stop-and-wait AX.25 data and CLI receive flow control |

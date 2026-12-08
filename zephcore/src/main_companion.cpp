@@ -84,7 +84,7 @@ BUILD_ASSERT(CONFIG_ZEPHCORE_AX25_KISS_TCP_PORT != CONFIG_ZEPHCORE_TCP_PORT,
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_AX25_LINK)
 #include <app/Ax25Link.h>
-static void process_ax25_t1();
+static void process_ax25_timer();
 static bool ax25_link_cli(const char *line, char *reply);
 #endif
 
@@ -148,9 +148,9 @@ extern "C" void bt_ctlr_assert_handle(char *file, uint32_t line)
 #define MESH_EVENT_LINK          BIT(MESH_EVENT_ROLE_BASE + 4)  /* A transport connected or disconnected */
 #define MESH_EVENT_PERSIST       BIT(MESH_EVENT_ROLE_BASE + 5)  /* Flush deferred writes: a reboot/power-off waits on it */
 #if IS_ENABLED(CONFIG_ZEPHCORE_AX25_LINK)
-#define MESH_EVENT_AX25_T1       BIT(MESH_EVENT_ROLE_BASE + 6)
+#define MESH_EVENT_AX25_TIMER       BIT(MESH_EVENT_ROLE_BASE + 6)
 #else
-#define MESH_EVENT_AX25_T1       0
+#define MESH_EVENT_AX25_TIMER       0
 #endif
 
 #ifdef ZEPHCORE_LORA
@@ -161,7 +161,7 @@ static void power_policy_tick(void);
 #define MESH_EVENT_BASE          (MESH_EVENT_LORA_RX | MESH_EVENT_LORA_TX_DONE | \
 	MESH_EVENT_BLE_RX | MESH_EVENT_HOUSEKEEPING | MESH_EVENT_UI_ACTION |  \
 	MESH_EVENT_GPS_ACTION | MESH_EVENT_TX_DRAIN | MESH_EVENT_PREFS_DIRTY | \
-	MESH_EVENT_CONTACT_ITER | MESH_EVENT_LINK | MESH_EVENT_PERSIST | MESH_EVENT_AX25_T1)
+	MESH_EVENT_CONTACT_ITER | MESH_EVENT_LINK | MESH_EVENT_PERSIST | MESH_EVENT_AX25_TIMER)
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_JOYSTICK)
 #define MESH_EVENT_ALL           (MESH_EVENT_BASE | MESH_EVENT_JOYSTICK_LOOP)
 #else
@@ -504,7 +504,7 @@ static void mesh_event_loop(void)
 			companion_mesh_ptr->loop();
 		}
 #if IS_ENABLED(CONFIG_ZEPHCORE_AX25_LINK)
-		if (events & MESH_EVENT_AX25_T1) process_ax25_t1();
+		if (events & MESH_EVENT_AX25_TIMER) process_ax25_timer();
 #endif
 
 		if (events & MESH_EVENT_HOUSEKEEPING) {
@@ -967,46 +967,99 @@ static bool parse_ax25_address(const char *begin, const char *end, ax25_address 
 #endif
 
 #if IS_ENABLED(CONFIG_ZEPHCORE_AX25_LINK)
-static void ax25_t1_wake(struct k_timer *)
+static void ax25_timer_wake(struct k_timer *)
 {
-	k_event_post(&mesh_events, MESH_EVENT_AX25_T1);
+	k_event_post(&mesh_events, MESH_EVENT_AX25_TIMER);
 }
-K_TIMER_DEFINE(ax25_t1, ax25_t1_wake, nullptr);
+K_TIMER_DEFINE(ax25_timer, ax25_timer_wake, nullptr);
 
 static void ax25_link_completed(bool sent, uint32_t now);
 
 static Ax25Link ax25_link([](const ax25_frame &frame, bool tracked) {
-	uint8_t bytes[AX25_MIN_FRAME_SIZE];
+	uint8_t bytes[MAX_PACKET_PAYLOAD];
 	size_t length;
 	return ax25_encode(&frame, bytes, sizeof(bytes), &length) == AX25_OK &&
 		companion_mesh.queueAx25Link(bytes, length, tracked ? ax25_link_completed : nullptr);
 }, [] { companion_mesh.cancelAx25LinkTx(); });
 
-static void update_ax25_t1()
+static void update_ax25_timer()
 {
-	if (ax25_link.timerRunning()) {
-		const auto delay = ax25_link.remaining(k_uptime_get_32());
-		k_timer_start(&ax25_t1, K_MSEC(MAX(delay, 1U)), K_NO_WAIT);
+	const auto delay = ax25_link.nextWake(k_uptime_get_32());
+	if (delay != Ax25Link::NoWake) {
+		k_timer_start(&ax25_timer, K_MSEC(MAX(delay, 1U)), K_NO_WAIT);
 	} else {
-		k_timer_stop(&ax25_t1);
+		k_timer_stop(&ax25_timer);
 	}
 }
 
 static void ax25_link_completed(bool sent, uint32_t now)
 {
 	ax25_link.txComplete(sent, now);
-	update_ax25_t1();
+	update_ax25_timer();
 }
 
-static void process_ax25_t1()
+static void process_ax25_timer()
 {
 	ax25_link.expire(k_uptime_get_32());
-	update_ax25_t1();
+	update_ax25_timer();
+}
+
+static int ax25_hex_digit(char c)
+{
+	if (c >= '0' && c <= '9') return c - '0';
+	if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+	if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+	return -1;
 }
 
 static bool ax25_link_cli(const char *line, char *reply)
 {
 	using State = Ax25Link::State;
+	constexpr size_t cliDataBytes = 60;
+	if (strcmp(line, "get ax25.data") == 0) {
+		snprintf(reply, CLI_REPLY_SIZE,
+			 "vs=%u va=%u vr=%u pending=%u busy=%u sent=%u repeated=%u received=%u duplicates=%u",
+			 ax25_link.txSequence(), ax25_link.txAcknowledged(), ax25_link.rxSequence(),
+			 (unsigned)ax25_link.dataPending(), (unsigned)ax25_link.peerIsBusy(),
+			 (unsigned)ax25_link.dataSent(), (unsigned)ax25_link.dataRepeated(),
+			 (unsigned)ax25_link.dataReceived(), (unsigned)ax25_link.duplicates());
+		return true;
+	}
+	if (strcmp(line, "ax25 read") == 0) {
+		uint8_t data[cliDataBytes];
+		size_t length;
+		bool more;
+		if (!ax25_link.readData(data, sizeof(data), length, more, k_uptime_get_32())) {
+			strcpy(reply, "empty");
+			return true;
+		}
+		char *hex = reply + sprintf(reply, "more=%u data=", (unsigned)more);
+		static constexpr char digits[] = "0123456789abcdef";
+		for (size_t i = 0; i < length; ++i) {
+			*hex++ = digits[data[i] >> 4];
+			*hex++ = digits[data[i] & 15];
+		}
+		*hex = '\0';
+		update_ax25_timer();
+		return true;
+	}
+	constexpr char sendHex[] = "ax25 sendhex ";
+	if (strncmp(line, sendHex, sizeof(sendHex) - 1) == 0) {
+		const char *arg = line + sizeof(sendHex) - 1;
+		const size_t digits = strlen(arg);
+		uint8_t bytes[cliDataBytes];
+		strcpy(reply, "Usage: ax25 sendhex HEX (1-60 bytes)");
+		if (!digits || digits % 2 || digits > 2 * sizeof(bytes)) return true;
+		for (size_t i = 0; i < digits / 2; ++i) {
+			const int hi = ax25_hex_digit(arg[2 * i]);
+			const int lo = ax25_hex_digit(arg[2 * i + 1]);
+			if (hi < 0 || lo < 0) return true;
+			bytes[i] = (hi << 4) | lo;
+		}
+		strcpy(reply, ax25_link.sendData(bytes, digits / 2) ? "OK - AX25 data queued" : "Error: cannot queue AX25 data");
+		update_ax25_timer();
+		return true;
+	}
 	if (strcmp(line, "get ax25.link") == 0) {
 		if (!ax25_link.enabled()) {
 			strcpy(reply, "mode=kiss");
@@ -1037,8 +1090,8 @@ static bool ax25_link_cli(const char *line, char *reply)
 			strcpy(reply, "Usage: set ax25.local CALL[-SSID]|off");
 		} else {
 			companion_mesh.setAx25LinkRx(ax25_link.enabled() ? +[](const ax25_frame &frame) {
-				ax25_link.receive(frame);
-				update_ax25_t1();
+				ax25_link.receive(frame, k_uptime_get_32());
+				update_ax25_timer();
 			} : nullptr);
 			strcpy(reply, ax25_link.enabled() ? "OK - AX25 link mode" : "OK - AX25 KISS mode");
 		}
@@ -1053,6 +1106,7 @@ static bool ax25_link_cli(const char *line, char *reply)
 	}
 	if (strcmp(line, "ax25 disconnect") == 0) {
 		strcpy(reply, ax25_link.disconnect() ? "OK - DISC queued" : "Error: cannot queue DISC");
+		update_ax25_timer();
 		return true;
 	}
 	return false;

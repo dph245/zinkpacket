@@ -47,25 +47,55 @@ void checkReply(ax25_frame_type type, bool pf, uint8_t ssid)
 	CHECK(!frame.addresses[0].address_flag && frame.addresses[1].address_flag);
 	CHECK(frame.control.type == type && frame.control.poll_final == pf);
 }
+
+const uint8_t payload[] = {0, 0xc0, 0xdb, 0xff};
+
+ax25_frame information(uint8_t ns, uint8_t nr = 0, bool poll = false)
+{
+	auto frame = inbound(AX25_I, true, poll);
+	frame.control.send_sequence = ns;
+	frame.control.receive_sequence = nr;
+	frame.pid[0] = 0xf0;
+	frame.pid_length = 1;
+	frame.information = payload;
+	frame.information_length = sizeof(payload);
+	return frame;
+}
+
+ax25_frame supervisory(ax25_frame_type type, uint8_t nr, bool pf = false, bool command = false)
+{
+	auto frame = inbound(type, command, pf);
+	frame.control.receive_sequence = nr;
+	return frame;
+}
+
+Ax25Link connected()
+{
+	auto result = link();
+	result.receive(inbound(AX25_SABM, true, true), 0);
+	CHECK(result.state() == State::Up);
+	outgoing.clear();
+	return result;
+}
 }
 
 TEST(ax25_link_outgoing, "UNIT-AX25-LINK-001", "Outgoing setup and release require a matching Final after TX") {
 	auto a = link();
 	CHECK(a.connect(peer) && a.waitingForTx());
 	CHECK(outgoing.at(0).control.type == AX25_SABM && outgoing.at(0).control.poll_final);
-	a.receive(inbound(AX25_UA, false, true));
+	a.receive(inbound(AX25_UA, false, true), 0);
 	CHECK(a.state() == State::Connecting && !a.timerRunning());
 	a.txComplete(true, 4000);
 	CHECK(a.remaining(4001) == 9999 && a.attempts() == 1);
-	a.receive(inbound(AX25_UA, false, false));
-	a.receive(inbound(AX25_DM, false, true, other));
-	a.receive(inbound(AX25_UA, true, true));
+	a.receive(inbound(AX25_UA, false, false), 0);
+	a.receive(inbound(AX25_DM, false, true, other), 0);
+	a.receive(inbound(AX25_UA, true, true), 0);
 	CHECK(a.state() == State::Connecting && a.timerRunning());
-	a.receive(inbound(AX25_UA, false, true));
+	a.receive(inbound(AX25_UA, false, true), 0);
 	CHECK(a.state() == State::Up && !a.timerRunning());
 	CHECK(a.disconnect() && outgoing.back().control.type == AX25_DISC && outgoing.back().control.poll_final);
 	a.txComplete(true, 7000);
-	a.receive(inbound(AX25_DM, false, true));
+	a.receive(inbound(AX25_DM, false, true), 0);
 	CHECK(a.state() == State::Down && a.result() == Result::Released && !a.timerRunning());
 }
 
@@ -73,31 +103,31 @@ TEST(ax25_link_incoming, "UNIT-AX25-LINK-002", "One direct peer, mirrored P/F, d
 	auto a = link();
 	auto via = inbound(AX25_SABM, true, true);
 	via.address_count = 3;
-	a.receive(via);
+	a.receive(via, 0);
 	auto wrong = inbound(AX25_SABM, true, true);
 	wrong.addresses[0].ssid = 4;
-	a.receive(wrong);
+	a.receive(wrong, 0);
 	CHECK(outgoing.empty());
-	a.receive(inbound(AX25_DISC, true, false));
+	a.receive(inbound(AX25_DISC, true, false), 0);
 	checkReply(AX25_DM, false, peer.ssid);
-	a.receive(inbound(AX25_SABM, true, false));
+	a.receive(inbound(AX25_SABM, true, false), 0);
 	checkReply(AX25_UA, false, peer.ssid);
 	CHECK(a.state() == State::Up && !a.configure({}) && !a.connect(other));
-	a.receive(inbound(AX25_SABM, true, true));
+	a.receive(inbound(AX25_SABM, true, true), 0);
 	checkReply(AX25_UA, true, peer.ssid);
-	a.receive(inbound(AX25_SABM, true, true, other));
+	a.receive(inbound(AX25_SABM, true, true, other), 0);
 	checkReply(AX25_DM, true, other.ssid);
-	a.receive(inbound(AX25_DISC, true, true));
+	a.receive(inbound(AX25_DISC, true, true), 0);
 	checkReply(AX25_UA, true, peer.ssid);
 	CHECK(a.state() == State::Down && a.result() == Result::Released);
-	a.receive(inbound(AX25_DISC, true, true));
+	a.receive(inbound(AX25_DISC, true, true), 0);
 	checkReply(AX25_DM, true, peer.ssid);
 }
 
 TEST(ax25_link_retry, "UNIT-AX25-LINK-003", "T1 waits for TX_DONE, handles clock wrap and permits N2 retransmissions") {
 	for (const bool release : {false, true}) {
 		auto a = link();
-		if (release) a.receive(inbound(AX25_SABM, true, true));
+		if (release) a.receive(inbound(AX25_SABM, true, true), 0);
 		CHECK(release ? a.disconnect() : a.connect(peer));
 		const auto type = release ? AX25_DISC : AX25_SABM;
 		const auto before = outgoing.size() - 1;
@@ -119,18 +149,178 @@ TEST(ax25_link_retry, "UNIT-AX25-LINK-003", "T1 waits for TX_DONE, handles clock
 TEST(ax25_link_late_reply, "UNIT-AX25-LINK-004", "Crossed SABM, late Final cancels unsent retry, TX failure stays distinct") {
 	auto a = link();
 	CHECK(a.connect(peer));
-	a.receive(inbound(AX25_SABM, true, true));
+	a.receive(inbound(AX25_SABM, true, true), 0);
 	checkReply(AX25_UA, true, peer.ssid);
 	CHECK(a.state() == State::Connecting);
 	a.txComplete(true, 0);
 	a.expire(Ax25Link::T1Ms);
 	CHECK(a.waitingForTx());
-	a.receive(inbound(AX25_DM, false, true));
+	a.receive(inbound(AX25_DM, false, true), 0);
 	CHECK(a.state() == State::Down && a.result() == Result::Refused && cancelled == 1);
 	CHECK(a.connect(peer));
 	a.txComplete(false, 0);
 	CHECK(a.state() == State::Down && a.result() == Result::TxFailed && !a.timerRunning());
 	queueAvailable = false;
-	a.receive(inbound(AX25_SABM, true, true));
+	a.receive(inbound(AX25_SABM, true, true), 0);
 	CHECK(a.state() == State::Down && !a.connect(peer));
+}
+
+TEST(ax25_data_window, "UNIT-AX25-DATA-001", "MAXFRAME one and modulo-8 transmit wrap with valid N(R) only") {
+	auto a = connected();
+	for (uint32_t i = 0; i < 9; ++i) {
+		const uint8_t ns = i & 7;
+		const uint8_t nr = (i + 1) & 7;
+		CHECK(a.sendData(payload, sizeof(payload)));
+		CHECK(!a.sendData(payload, sizeof(payload)) && a.waitingForTx());
+		CHECK(outgoing.back().control.type == AX25_I && outgoing.back().control.send_sequence == ns);
+		CHECK(outgoing.back().pid[0] == 0xf0);
+		a.receive(supervisory(AX25_RR, nr), i); // cannot acknowledge an unsent I frame
+		CHECK(a.txAcknowledged() == ns && a.txSequence() == ns && !a.timerRunning());
+		a.txComplete(true, i);
+		CHECK(a.txSequence() == nr && a.remaining(i) == Ax25Link::T1Ms);
+		a.receive(supervisory(AX25_RR, (nr + 1) & 7), i);
+		CHECK(a.dataPending() && a.txAcknowledged() == ns);
+		a.receive(supervisory(AX25_RR, nr), i);
+		CHECK(!a.dataPending() && a.txAcknowledged() == nr && !a.timerRunning());
+	}
+	CHECK(a.dataSent() == 9 && a.dataRepeated() == 0);
+}
+
+TEST(ax25_data_rx, "UNIT-AX25-DATA-002", "T2, one delivery per N(S), REJ exception and RNR until the mailbox is drained") {
+	auto a = connected();
+	const uint32_t first = UINT32_MAX - 100;
+	a.receive(information(0), first);
+	CHECK(a.dataReceived() == 1 && a.rxSequence() == 1 && outgoing.empty());
+	CHECK(a.nextWake(first) == Ax25Link::T2Ms);
+	a.expire(first + Ax25Link::T2Ms - 1);
+	CHECK(outgoing.empty());
+	a.expire(first + Ax25Link::T2Ms);
+	checkReply(AX25_RR, false, peer.ssid);
+	CHECK(outgoing.back().control.receive_sequence == 1);
+
+	a.receive(information(0, 0, true), 1100);
+	checkReply(AX25_RR, true, peer.ssid);
+	CHECK(a.duplicates() == 1 && a.dataReceived() == 1);
+	a.receive(information(2), 1200);
+	checkReply(AX25_REJ, false, peer.ssid);
+	const auto count = outgoing.size();
+	a.receive(information(2), 1300);
+	CHECK(outgoing.size() == count);
+	a.receive(information(1), 1400);
+	checkReply(AX25_RNR, false, peer.ssid);
+	CHECK(a.rxSequence() == 1);
+	a.receive(supervisory(AX25_RR, 0, true, true), 1450);
+	checkReply(AX25_RNR, true, peer.ssid);
+
+	uint8_t bytes[2];
+	size_t length;
+	bool more;
+	CHECK(a.readData(bytes, sizeof(bytes), length, more, 1500) && more);
+	CHECK(length == 2 && bytes[0] == 0 && bytes[1] == 0xc0);
+	CHECK(a.readData(bytes, sizeof(bytes), length, more, 1600) && !more);
+	CHECK(length == 2 && bytes[0] == 0xdb && bytes[1] == 0xff);
+	checkReply(AX25_RR, false, peer.ssid);
+	CHECK(!a.readData(bytes, sizeof(bytes), length, more, 1700));
+	a.receive(information(1), 1800);
+	CHECK(a.rxSequence() == 2 && a.dataReceived() == 2);
+}
+
+TEST(ax25_data_recovery, "UNIT-AX25-DATA-003", "Poll after T1, retransmit missing I after Final and retain N(S)") {
+	auto a = connected();
+	CHECK(a.sendData(payload, sizeof(payload)));
+	a.expire(Ax25Link::T1Ms + 1);
+	CHECK(a.waitingForTx() && outgoing.size() == 1);
+	a.txComplete(true, 20000);
+	a.expire(20000 + Ax25Link::T1Ms);
+	CHECK(outgoing.back().control.type == AX25_RR && outgoing.back().control.poll_final);
+	a.receive(supervisory(AX25_RR, 0, true), 31000); // poll not sent yet
+	CHECK(outgoing.size() == 2 && !a.timerRunning());
+	a.txComplete(true, 32000);
+	a.receive(supervisory(AX25_RR, 0, true), 33000);
+	CHECK(outgoing.back().control.type == AX25_I && outgoing.back().control.send_sequence == 0);
+	CHECK(a.txSequence() == 1 && !a.timerRunning() && a.waitingForTx());
+	a.txComplete(true, 34000);
+	CHECK(a.dataRepeated() == 1 && a.dataSent() == 2 && a.txSequence() == 1);
+	a.receive(supervisory(AX25_RR, 1), 35000);
+	CHECK(!a.dataPending() && !a.timerRunning());
+}
+
+TEST(ax25_data_busy_and_rej, "UNIT-AX25-DATA-004", "RNR suppresses I until ready, and REJ requests the outstanding I") {
+	auto a = connected();
+	CHECK(a.sendData(payload, sizeof(payload)));
+	a.txComplete(true, 1);
+	a.receive(supervisory(AX25_RNR, 1), 10);
+	CHECK(a.peerIsBusy() && !a.dataPending());
+	CHECK(a.sendData(payload, sizeof(payload)));
+	CHECK(outgoing.back().control.type == AX25_RR);
+	a.txComplete(true, 100);
+	a.receive(supervisory(AX25_RNR, 1, true), 200);
+	CHECK(a.dataPending() && a.txSequence() == 1 && a.nextWake(200) == Ax25Link::T1Ms - 100);
+	a.receive(supervisory(AX25_RR, 1), 300);
+	CHECK(!a.peerIsBusy() && outgoing.back().control.type == AX25_I);
+	CHECK(outgoing.back().control.send_sequence == 1);
+	a.txComplete(true, 400);
+	a.receive(supervisory(AX25_REJ, 1), 500);
+	CHECK(outgoing.back().control.type == AX25_I && outgoing.back().control.send_sequence == 1);
+	a.receive(supervisory(AX25_RR, 2), 600); // original I was accepted, retry still in CAD
+	CHECK(!a.dataPending() && !a.waitingForTx() && cancelled == 1);
+}
+
+TEST(ax25_data_n2, "UNIT-AX25-DATA-005", "N2 limits recovery polls, and an unavailable response queue preserves T2") {
+	auto a = connected();
+	a.receive(information(0), 0);
+	queueAvailable = false;
+	a.expire(Ax25Link::T2Ms);
+	CHECK(outgoing.empty() && a.nextWake(Ax25Link::T2Ms) == Ax25Link::T2Ms);
+	queueAvailable = true;
+	a.expire(2 * Ax25Link::T2Ms);
+	checkReply(AX25_RR, false, peer.ssid);
+	CHECK(a.sendData(payload, sizeof(payload)));
+	uint32_t now = 5000;
+	a.txComplete(true, now);
+	for (unsigned i = 0; i < Ax25Link::N2; ++i) {
+		now += Ax25Link::T1Ms;
+		a.expire(now);
+		CHECK(outgoing.back().control.type == AX25_RR && outgoing.back().control.poll_final);
+		CHECK(!a.timerRunning() && a.waitingForTx());
+		a.txComplete(true, ++now);
+	}
+	a.expire(now + Ax25Link::T1Ms);
+	CHECK(a.state() == State::Down && a.result() == Result::Timeout);
+	CHECK(outgoing.size() == 2 + Ax25Link::N2);
+}
+
+TEST(ax25_data_busy_before_tx, "UNIT-AX25-DATA-006", "RNR replaces an unsent I with a poll and RR resumes the same sequence") {
+	auto a = connected();
+	CHECK(a.sendData(payload, sizeof(payload)));
+	a.receive(supervisory(AX25_RNR, 0), 100);
+	CHECK(cancelled == 1 && a.waitingForTx() && a.dataPending());
+	CHECK(outgoing.back().control.type == AX25_RR);
+	a.txComplete(true, 200);
+	a.receive(supervisory(AX25_RR, 0, true), 300);
+	CHECK(outgoing.back().control.type == AX25_I && outgoing.back().control.send_sequence == 0);
+	a.txComplete(true, 400);
+	CHECK(a.dataSent() == 1 && a.dataRepeated() == 0);
+}
+
+TEST(ax25_data_rx_wrap, "UNIT-AX25-DATA-007", "Receive sequence wraps and I can acknowledge the reverse direction") {
+	auto a = connected();
+	uint8_t data[sizeof(payload)];
+	size_t length;
+	bool more;
+	for (uint32_t i = 0; i < 9; ++i) {
+		a.receive(information(i & 7, 0, true), i);
+		CHECK(a.rxSequence() == ((i + 1) & 7));
+		CHECK(outgoing.back().control.receive_sequence == a.rxSequence());
+		CHECK(a.readData(data, sizeof(data), length, more, i) && !more && length == sizeof(payload));
+		if (i == 7) {
+			a.receive(information(7, 0, true), i);
+			CHECK(!a.readData(data, sizeof(data), length, more, i));
+			CHECK(a.duplicates() == 1 && outgoing.back().control.receive_sequence == 0);
+		}
+	}
+	CHECK(a.sendData(payload, sizeof(payload)));
+	a.txComplete(true, 20);
+	a.receive(information(1, 1, true), 30);
+	CHECK(a.txAcknowledged() == 1 && !a.dataPending() && a.rxSequence() == 2);
 }

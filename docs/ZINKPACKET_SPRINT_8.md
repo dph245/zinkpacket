@@ -4,8 +4,8 @@ Der eigene Link-Layer führt eine direkte Modulo-8-Verbindung und verarbeitet
 SABM, UA, DISC und DM. Lokale SABM- und DISC-Kommandos setzen P. Antworten
 übernehmen P als F. C-Bits, Zieladresse und SSID bestimmen die Zuordnung.
 Bei einer belegten Verbindung erhält ein anderer Absender auf SABM ein DM.
-I-Frames, S-Frames, Datenübertragung und Digipeater-Pfade folgen in späteren
-Ausbaustufen. [AX.25 2.2, Abschnitt 6.3](https://files.tapr.org/tech_docs/AX25/AX25.2.2.pdf#page=46)
+Die Datenübertragung über I- und S-Frames ist in [Sprint 9](ZINKPACKET_SPRINT_9.md)
+beschrieben. [AX.25 2.2, Abschnitt 6.3](https://files.tapr.org/tech_docs/AX25/AX25.2.2.pdf#page=46)
 
 ## Bedienen
 

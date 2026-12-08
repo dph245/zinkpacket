@@ -283,6 +283,9 @@ setup and release on the mesh thread. Transparent KISS owns AX.25 at boot.
 The local CLI can hand ownership to the firmware at an idle AX.25 TX
 boundary. Its SABM and DISC share the existing dispatcher queue.
 Only the tracked command's successful radio completion arms T1.
+The [data path](ZINKPACKET_SPRINT_9.md) adds one outstanding I frame with
+modulo-8 sequence numbers, RR/RNR/REJ, and a one-frame receive mailbox.
+The same one-shot event wakes the mesh thread at the next T1 or T2 deadline.
 
 The Dispatcher runs a tight loop:
 

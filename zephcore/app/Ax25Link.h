@@ -8,7 +8,9 @@ public:
 	enum class State { Down, Connecting, Up, Disconnecting };
 	enum class Result { None, Connected, Released, Refused, Timeout, TxFailed };
 	static constexpr uint32_t T1Ms = 10000;
+	static constexpr uint32_t T2Ms = 1000;
 	static constexpr unsigned N2 = 2;
+	static constexpr size_t MaxInfo = AX25_MAX_FRAME_SIZE - AX25_MIN_FRAME_SIZE - 1;
 
 	// Tracked commands receive one terminal transmit result. Responses are untracked.
 	Ax25Link(bool (*send)(const ax25_frame &, bool), void (*cancel)()) : send(send), cancel(cancel) {}
@@ -16,7 +18,9 @@ public:
 	bool configure(const ax25_address &address);
 	bool connect(const ax25_address &address);
 	bool disconnect();
-	void receive(const ax25_frame &frame);
+	bool sendData(const uint8_t *data, size_t length);
+	bool readData(uint8_t *data, size_t capacity, size_t &length, bool &more, uint32_t now);
+	void receive(const ax25_frame &frame, uint32_t now);
 	void txComplete(bool sent, uint32_t now);
 	void expire(uint32_t now);
 
@@ -24,14 +28,34 @@ public:
 	State state() const { return current; }
 	Result result() const { return lastResult; }
 	unsigned attempts() const { return sentAttempts; }
-	bool waitingForTx() const { return queued; }
+	bool waitingForTx() const { return queued != Tx::None; }
 	bool timerRunning() const { return t1Running; }
 	uint32_t remaining(uint32_t now) const;
+	uint32_t nextWake(uint32_t now) const;
+	static constexpr uint32_t NoWake = UINT32_MAX;
+	bool dataPending() const { return txLength != 0; }
+	bool peerIsBusy() const { return peerBusy; }
+	unsigned txSequence() const { return vs; }
+	unsigned txAcknowledged() const { return va; }
+	unsigned rxSequence() const { return vr; }
+	uint32_t dataSent() const { return sentData; }
+	uint32_t dataRepeated() const { return repeatedData; }
+	uint32_t dataReceived() const { return receivedData; }
+	uint32_t duplicates() const { return duplicateData; }
 	const ax25_address &localAddress() const { return local; }
 	const ax25_address &peerAddress() const { return peer; }
 
 private:
+	enum class Tx { None, Control, Data, Poll };
 	bool emit(const ax25_address &to, ax25_frame_type type, bool command, bool pf);
+	bool queueData();
+	bool queuePoll();
+	void acknowledge(uint8_t nr);
+	void receiveInformation(const ax25_frame &frame, uint32_t now);
+	void receiveSupervisory(const ax25_control &control, bool command, uint32_t now);
+	void scheduleReply(ax25_frame_type type, bool final, uint32_t now);
+	void immediateReply(ax25_frame_type type, bool final, uint32_t now);
+	void cancelQueued();
 	void finish(State state, Result result);
 
 	bool (*send)(const ax25_frame &, bool);
@@ -41,6 +65,17 @@ private:
 	Result lastResult = Result::None;
 	unsigned sentAttempts = 0;
 	uint32_t t1Started = 0;
-	bool queued = false;
+	Tx queued = Tx::None;
 	bool t1Running = false;
+	uint8_t vs = 0, va = 0, vr = 0;
+	uint8_t recoveryCount = 0;
+	bool pollOutstanding = false, peerBusy = false, localBusy = false, rejectSent = false;
+	bool receivedInSequence = false;
+	bool replyPending = false, replyFinal = false;
+	ax25_frame_type replyType = AX25_RR;
+	uint32_t t2Started = 0;
+	uint32_t sentData = 0, repeatedData = 0, receivedData = 0, duplicateData = 0;
+	uint8_t txData[MaxInfo], rxData[MaxInfo];
+	uint8_t txLength = 0, rxLength = 0, rxOffset = 0;
+	bool rxAvailable = false;
 };
