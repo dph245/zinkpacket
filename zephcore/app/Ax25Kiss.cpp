@@ -7,10 +7,10 @@
 
 void Ax25Kiss::poll()
 {
-	// Bound work per wake so sustained UART input cannot starve BLE or radio RX.
-	int pending = uart.available();
+	// Bound work per wake so sustained input cannot starve Companion or radio RX.
+	int pending = stream.available();
 	while (pending-- > 0) {
-		const int byte = uart.read();
+		const int byte = stream.read();
 		if (byte < 0) break;
 		const size_t length = decoder.push(byte);
 		if (!length || decoder.data()[0] != 0) continue;  // Port 0, Data
@@ -34,7 +34,7 @@ void Ax25Kiss::onPacket(const uint8_t *frame, size_t length)
 	uint8_t wire[2 + 2 * (1 + AX25_MAX_FRAME_SIZE - 2)];
 	const auto size = kissEncodeFrame(0, frame, length, wire, sizeof(wire));
 	// The mesh thread is the sole writer. Space can only grow before write().
-	if (size && uart.availableForWrite() >= size && uart.write(wire, size) == size) {
+	if (size && stream.availableForWrite() >= size && stream.write(wire, size) == size) {
 		++rxForwarded;
 	} else {
 		++rxDropped;

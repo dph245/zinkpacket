@@ -148,6 +148,16 @@ TEST(ax25_kiss_round_trip, "UNIT-KISS-AX25-001",
     expected.insert(expected.end(), {0x88, 0x40});
     const auto wire = escaped(KISS_CMD_DATA, body);
 
+    // Transport reconnects start with a fresh decoder, even half an escape in.
+    const auto middle = std::find(wire.begin(), wire.end(), KISS_FESC) + 1;
+    host.in.insert(host.in.end(), wire.begin(), middle);
+    kiss.poll();
+    kiss.resetInput();
+    host.in.insert(host.in.end(), middle, wire.end());
+    kiss.poll();
+    f.dispatcher.loop();
+    CHECK(f.radio.attempts == 0);
+
     host.in = {'b', 'o', 'o', 't', KISS_FEND, 0, KISS_FESC, 0x11};
     host.in.insert(host.in.end(), {KISS_FEND, 0});
     host.in.insert(host.in.end(), MAX_PACKET_PAYLOAD, 0x55);

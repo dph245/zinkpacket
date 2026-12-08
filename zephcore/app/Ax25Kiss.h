@@ -7,15 +7,16 @@
 
 class Ax25Kiss {
 public:
-	Ax25Kiss(Stream &uart, mesh::Dispatcher &dispatcher) : uart(uart), dispatcher(dispatcher) {}
+	Ax25Kiss(Stream &stream, mesh::Dispatcher &dispatcher) : stream(stream), dispatcher(dispatcher) {}
 
-	// All calls belong to the mesh thread, including serial output.
+	// All calls belong to the mesh thread, including transport output.
 	void poll();
 	void onPacket(const uint8_t *frame, size_t length);
 	void formatStats(char *reply, size_t capacity) const;
+	void resetInput() { decoder.reset(); }
 
 private:
-	Stream &uart;
+	Stream &stream;
 	mesh::Dispatcher &dispatcher;
 	// One KISS type byte followed by the AX.25 body, before adding its FCS.
 	KissDecoder<MAX_PACKET_PAYLOAD - 1> decoder;

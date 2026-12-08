@@ -72,6 +72,17 @@ BUILD_ASSERT(!IS_ENABLED(CONFIG_SHELL_BACKEND_SERIAL) ||
 	     "KISS needs a UART separate from the shell");
 #endif
 
+#endif
+
+#if IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS_TCP)
+#include <adapters/transport/TcpAx25Kiss.h>
+BUILD_ASSERT(CONFIG_ZEPHCORE_AX25_KISS_TCP_PORT != CONFIG_ZEPHCORE_TCP_PORT,
+	     "KISS and MeshCore Companion must listen on different TCP ports");
+#endif
+
+#define ZEPHCORE_KISS_ACTIVE (IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS) || \
+			      IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS_TCP))
+#if ZEPHCORE_KISS_ACTIVE
 static void process_kiss_rx();
 #endif
 
@@ -455,7 +466,7 @@ static void mesh_event_loop(void)
 		if (events & (MESH_EVENT_BLE_RX | MESH_EVENT_CONTACT_ITER |
 			      MESH_EVENT_HOUSEKEEPING)) {
 			process_companion_rx();
-#if IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS)
+#if ZEPHCORE_KISS_ACTIVE
 			process_kiss_rx();
 #endif
 #if ZEPHCORE_USB_STACK
@@ -654,7 +665,11 @@ static bool companion_transport_tx_idle(void)
 #if IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS)
 static ZephyrUartStream kiss_uart;
 static Ax25Kiss ax25_kiss(kiss_uart, companion_mesh);
+#elif IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS_TCP)
+static TcpAx25Kiss ax25_kiss(companion_mesh);
+#endif
 
+#if ZEPHCORE_KISS_ACTIVE
 static void process_kiss_rx()
 {
 	ax25_kiss.poll();
@@ -838,7 +853,7 @@ static void companion_cli_exec(const char *line, uint32_t sender_timestamp,
 			       uint8_t reply_hdr_used, char *reply)
 {
 	reply[0] = '\0';
-#if IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS)
+#if ZEPHCORE_KISS_ACTIVE
 	if (sender_timestamp == 0 && strcmp(line, "get kiss.stats") == 0) {
 		ax25_kiss.formatStats(reply, CLI_REPLY_SIZE);
 		return;
@@ -1354,9 +1369,15 @@ int main(void)
 
 #if IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS)
 	if (kiss_uart.begin(DEVICE_DT_GET(AX25_KISS_UART), link_on_rx, nullptr)) {
+#elif IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS_TCP)
+	if (ax25_kiss.start(CONFIG_ZEPHCORE_AX25_KISS_TCP_PORT, link_on_rx)) {
+#endif
+#if ZEPHCORE_KISS_ACTIVE
 		companion_mesh.setAx25RxCallback([](const uint8_t *frame, size_t length) {
 			ax25_kiss.onPacket(frame, length);
 		});
+	} else {
+		LOG_ERR("AX.25 KISS transport could not start");
 	}
 #endif
 
