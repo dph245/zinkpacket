@@ -137,7 +137,7 @@ uint32_t Dispatcher::getCADFailMaxDuration() const {
 }
 
 // ZEPHCORE: LBT starvation window (see onLbtRefused()) and the admin exemption
-// from the duty-cycle gate (see txBudgetAllowsSend()).
+// from the duty-cycle gate (see txBudgetShortfall()).
 uint32_t Dispatcher::getTxStarvationDuration() const {
   return 60000;
 }
@@ -403,29 +403,11 @@ void Dispatcher::queueRetransmit(Packet* pkt, uint8_t priority, uint32_t delay_m
   if (delay_millis > 0) notifyTxQueued(delay_millis);  // ZEPHCORE: wake for the deferred TX
 }
 
-// ZEPHCORE: duty-cycle budget gate. Defers while the remaining budget is under
-// half an MTU's airtime (as upstream) and schedules the wake for when it will be
-// enough. Due admin packets (REQ/RESPONSE/ANON_REQ/CONTROL) are exempt so a node
-// that burned its budget stays reachable for management — strictly outside
-// EN 300 220, accepted: an unreachable managed node is worse.
-bool Dispatcher::txBudgetAllowsSend(uint32_t now) {
-  uint8_t duty_pct = getDutyCyclePercent();
-  if (duty_pct == 0) return true;
-
-  int total = _mgr->getOutboundTotal();
-  for (int i = 0; i < total; i++) {
-    Packet* pkt = _mgr->getOutboundByIdx(i);
-    if (pkt && (int32_t)(_mgr->getOutboundSchedule(i) - now) <= 0 && isAdminPacket(pkt)) {
-      return true;
-    }
-  }
-
-  uint32_t est_airtime = _radio->getEstAirtimeFor(MAX_TRANS_UNIT);
-  uint32_t threshold = est_airtime / MIN_TX_BUDGET_AIRTIME_DIV;
-  if (tx_budget_ms >= threshold) return true;
-
-  waitForTxBudget(threshold - tx_budget_ms);
-  return false;
+// ZEPHCORE: legacy duty-cycle gate requires half an MTU's worth of credit.
+uint32_t Dispatcher::txBudgetShortfall() const {
+  if (getDutyCyclePercent() == 0) return 0;
+  const uint32_t threshold = _radio->getEstAirtimeFor(MAX_TRANS_UNIT) / MIN_TX_BUDGET_AIRTIME_DIV;
+  return threshold > tx_budget_ms ? threshold - tx_budget_ms : 0;
 }
 
 // ZEPHCORE: the driver's LBT refused the transmit (a TRUE reading of a busy
@@ -564,7 +546,24 @@ void Dispatcher::checkSend() {
 
   updateTxBudget();
 
-  if (!restricted && !txBudgetAllowsSend(now)) return;  // ZEPHCORE: legacy budget gate
+  // ZEPHCORE: when credit is low, choose an eligible admin packet explicitly.
+  int admin = -1;
+  uint8_t admin_priority = 0xff;
+  const uint32_t shortfall = restricted ? 0 : txBudgetShortfall();
+  if (shortfall) {
+    for (int i = 0; i < _mgr->getOutboundTotal(); ++i) {
+      if ((int32_t)(_mgr->getOutboundSchedule(i) - now) > 0) continue;
+      const uint8_t priority = _mgr->getOutboundPriority(i);
+      if (priority < admin_priority && isAdminPacket(_mgr->getOutboundByIdx(i))) {
+        admin = i;
+        admin_priority = priority;
+      }
+    }
+    if (admin < 0) {
+      waitForTxBudget(shortfall);
+      return;
+    }
+  }
 
   // ZEPHCORE: a deferral waits for the reception it deferred to, then retries a
   // random number of LBT slots after its end, not on a timer drawn before it
@@ -636,8 +635,9 @@ void Dispatcher::checkSend() {
   }
   cad_busy_start = 0;  // reset busy state
 
-  outbound_priority = _mgr->peekNextOutboundPriority(now);  // ZEPHCORE: kept for a re-queue
-  outbound = _mgr->getNextOutbound(now);
+  // ZEPHCORE: keep the chosen packet's priority for any requeue.
+  outbound_priority = admin < 0 ? _mgr->peekNextOutboundPriority(now) : admin_priority;
+  outbound = admin < 0 ? _mgr->getNextOutbound(now) : _mgr->removeOutboundByIdx(admin);
   if (outbound) {
     int len = 0;
     uint8_t raw[MAX_TRANS_UNIT];
@@ -661,8 +661,11 @@ void Dispatcher::checkSend() {
       memcpy(&raw[len], outbound->payload, outbound->payload_len); len += outbound->payload_len;
       const uint32_t airtime = _radio->getEstAirtimeFor(len);
       // ZEPHCORE: recheck the active modem at transmit time, including after a retune.
-      if (!txFrameAllowed(airtime)) {
-        LOG_WRN("TX dropped: invalid airtime or outside configured TX limits");
+      const uint32_t age = now - ax25_link_enqueued;
+      const bool expired = outbound == ax25_link_tx && ax25_link_lifetime &&
+          (age >= ax25_link_lifetime || airtime >= ax25_link_lifetime - age);
+      if (expired || !txFrameAllowed(airtime)) {
+        LOG_WRN("TX dropped: expired response or outside configured TX limits");
         finishAx25LinkTx(outbound, false);
         _mgr->free(outbound);
         outbound = NULL;
@@ -761,11 +764,11 @@ bool Dispatcher::queueAx25(const uint8_t* frame, size_t length) {
 }
 
 // ZEPHCORE: requests and responses use the same validated queue as transparent KISS.
-bool Dispatcher::queueAx25Link(const uint8_t* frame, size_t length, void (*done)(bool, uint32_t)) {
-  return ax25_link_rx && (!done || !ax25_link_tx) && queueAx25Frame(frame, length, done);
+bool Dispatcher::queueAx25Link(const uint8_t* frame, size_t length, void (*done)(bool, uint32_t), uint32_t lifetime) {
+  return ax25_link_rx && (!done || !ax25_link_tx) && queueAx25Frame(frame, length, done, lifetime);
 }
 
-bool Dispatcher::queueAx25Frame(const uint8_t* frame, size_t length, void (*done)(bool, uint32_t)) {
+bool Dispatcher::queueAx25Frame(const uint8_t* frame, size_t length, void (*done)(bool, uint32_t), uint32_t lifetime) {
   ax25_frame decoded;
   if (length > MAX_PACKET_PAYLOAD ||
       ax25_decode(frame, length, &decoded) != AX25_OK) {
@@ -782,6 +785,8 @@ bool Dispatcher::queueAx25Frame(const uint8_t* frame, size_t length, void (*done
   if (done) {
     ax25_link_tx = packet;
     ax25_link_done = done;
+    ax25_link_enqueued = (uint32_t)_ms->getMillis();
+    ax25_link_lifetime = lifetime;
   }
   sendPacket(packet, 0);  // Same priority as ordinary direct MeshCore sends.
   return true;

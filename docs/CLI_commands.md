@@ -386,6 +386,9 @@ must fit within it.
 
 ## Companion AX.25 Link
 
+The local link status can show `accepting` or `releasing` while a UA
+response to an incoming SABM or DISC is pending.
+
 These commands are available locally over the Companion app's CLI on
 builds with `CONFIG_ZEPHCORE_AX25_LINK`, and over UART on profiles with
 a UART text console.

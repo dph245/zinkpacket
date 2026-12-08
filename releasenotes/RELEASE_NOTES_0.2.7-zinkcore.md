@@ -16,6 +16,11 @@
   transparent KISS and single-channel WA8DED. The Companion is available
   over BLE. [WA8DED commands and XPacket setup](../docs/ZINKPACKET_SPRINT_10.md)
 
+- AX.25 waits for on-air UA completion before reporting an incoming
+  connection. Pending setup and release replies expire after a bounded
+  window. WA8DED keeps received data within its link session and reports
+  local receive backpressure in channel status.
+
 ## Radio
 
 - `set radio.txband` configures one regional TX band and airtime limit per

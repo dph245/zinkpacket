@@ -177,6 +177,7 @@ public:
   // are processed immediately; the adaptive contention window replaces upstream's
   // score-based RX delay. Instead, schedule access:
   virtual uint32_t getOutboundSchedule(int i) const = 0;
+  virtual uint8_t getOutboundPriority(int i) const = 0;  // ZEPHCORE
   virtual uint8_t peekNextOutboundPriority(uint32_t now) const = 0;
   // ZEPHCORE: puts back a packet just taken by getNextOutbound() that could not
   // be sent (LBT refusal, final RX gate), ahead of its equal-priority peers so it
@@ -256,7 +257,8 @@ class Dispatcher {
   void (*ax25_link_rx)(const ax25_frame&) = nullptr;
   Packet* ax25_link_tx = nullptr;
   void (*ax25_link_done)(bool, uint32_t) = nullptr;
-  bool queueAx25Frame(const uint8_t* frame, size_t length, void (*done)(bool, uint32_t));
+  uint32_t ax25_link_enqueued = 0, ax25_link_lifetime = 0;  // ZEPHCORE
+  bool queueAx25Frame(const uint8_t* frame, size_t length, void (*done)(bool, uint32_t), uint32_t lifetime = 0);
   void finishAx25LinkTx(Packet* packet, bool sent);
 
   void processRecvPacket(Packet* pkt);
@@ -346,7 +348,7 @@ public:
   // ZEPHCORE: change AX.25 owner only when no AX.25 transmit is queued or in flight.
   bool ax25TxIdle() const;
   void setAx25LinkRx(void (*callback)(const ax25_frame&)) { ax25_link_rx = callback; }
-  bool queueAx25Link(const uint8_t* frame, size_t length, void (*done)(bool, uint32_t) = nullptr);
+  bool queueAx25Link(const uint8_t* frame, size_t length, void (*done)(bool, uint32_t) = nullptr, uint32_t lifetime = 0);
   void cancelAx25LinkTx();
 
   uint32_t getTotalAirTime() const { return total_air_time; }
@@ -393,7 +395,7 @@ private:
   // ZEPHCORE: percentage budget and checkSend() helpers (duty-cycle gate, LBT
   // refusal escalation).
   uint32_t getMaxTxBudgetMs() const;
-  bool txBudgetAllowsSend(uint32_t now);
+  uint32_t txBudgetShortfall() const;
   void accountTx();
   void onLbtRefused(uint32_t now, int len, uint32_t rx_seq);
   void waitForRxEnd(uint32_t rx_seq) { wait_rx_end = true; rx_end_seq_seen = rx_seq; }

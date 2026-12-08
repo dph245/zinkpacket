@@ -5,15 +5,15 @@
 
 class Ax25Link {
 public:
-	enum class State { Down, Connecting, Up, Disconnecting };
+	enum class State { Down, Connecting, Up, Disconnecting, Accepting, Releasing };
 	enum class Result { None, Connected, Released, Refused, Timeout, TxFailed };
 	static constexpr uint32_t T1Ms = 10000;
 	static constexpr uint32_t T2Ms = 1000;
 	static constexpr unsigned N2 = 2;
 	static constexpr size_t MaxInfo = AX25_MAX_FRAME_SIZE - AX25_MIN_FRAME_SIZE - 1;
 
-	// Tracked commands receive one terminal transmit result. Responses are untracked.
-	Ax25Link(bool (*send)(const ax25_frame &, bool), void (*cancel)()) : send(send), cancel(cancel) {}
+	// Tracked frames receive one terminal transmit result. A response can also have a TX deadline.
+	Ax25Link(bool (*send)(const ax25_frame &, bool, uint32_t), void (*cancel)()) : send(send), cancel(cancel) {}
 
 	bool configure(const ax25_address &address);
 	bool connect(const ax25_address &address);
@@ -40,6 +40,7 @@ public:
 	bool hasRxData() const { return rxAvailable; }
 	unsigned dataRetries() const { return recoveryCount; }
 	bool peerIsBusy() const { return peerBusy; }
+	bool localIsBusy() const { return localBusy; }
 	unsigned txSequence() const { return vs; }
 	unsigned txAcknowledged() const { return va; }
 	unsigned rxSequence() const { return vr; }
@@ -51,8 +52,11 @@ public:
 	const ax25_address &peerAddress() const { return peer; }
 
 private:
-	enum class Tx { None, Control, Data, Poll };
-	bool emit(const ax25_address &to, ax25_frame_type type, bool command, bool pf);
+	enum class Tx { None, Control, Data, Poll, Answer };
+	bool emit(const ax25_address &to, ax25_frame_type type, bool command, bool pf, uint32_t lifetime = 0);
+	void beginAnswer(State state, const ax25_address &source, bool final, uint32_t now);
+	void tryAnswer(uint32_t now);
+	bool answering() const { return current == State::Accepting || current == State::Releasing; }
 	bool queueData();
 	bool queuePoll();
 	void acknowledge(uint8_t nr);
@@ -63,7 +67,7 @@ private:
 	void cancelQueued();
 	void finish(State state, Result result);
 
-	bool (*send)(const ax25_frame &, bool);
+	bool (*send)(const ax25_frame &, bool, uint32_t);
 	void (*cancel)();
 	ax25_address local{}, peer{};
 	State current = State::Down;
@@ -78,7 +82,8 @@ private:
 	bool receivedInSequence = false;
 	bool replyPending = false, replyFinal = false;
 	ax25_frame_type replyType = AX25_RR;
-	uint32_t t2Started = 0;
+	uint32_t t2Started = 0, answerStarted = 0;
+	bool answerFinal = false;
 	uint32_t sentData = 0, repeatedData = 0, receivedData = 0, duplicateData = 0;
 	uint8_t txData[MaxInfo], rxData[MaxInfo];
 	uint8_t txLength = 0, rxLength = 0, rxOffset = 0;

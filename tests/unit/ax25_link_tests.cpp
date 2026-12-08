@@ -17,8 +17,8 @@ Ax25Link link()
 	outgoing.clear();
 	cancelled = 0;
 	queueAvailable = true;
-	Ax25Link result([](const ax25_frame &frame, bool tracked) {
-		CHECK(tracked == frame.addresses[0].address_flag);
+	Ax25Link result([](const ax25_frame &frame, bool tracked, uint32_t lifetime) {
+		CHECK(tracked == (frame.addresses[0].address_flag || lifetime));
 		if (!queueAvailable) return false;
 		outgoing.push_back(frame);
 		return true;
@@ -73,6 +73,7 @@ Ax25Link connected()
 {
 	auto result = link();
 	result.receive(inbound(AX25_SABM, true, true), 0);
+	result.txComplete(true, 1);
 	CHECK(result.state() == State::Up);
 	outgoing.clear();
 	return result;
@@ -112,6 +113,8 @@ TEST(ax25_link_incoming, "UNIT-AX25-LINK-002", "One direct peer, mirrored P/F, d
 	checkReply(AX25_DM, false, peer.ssid);
 	a.receive(inbound(AX25_SABM, true, false), 0);
 	checkReply(AX25_UA, false, peer.ssid);
+	CHECK(a.state() == State::Accepting);
+	a.txComplete(true, 1);
 	CHECK(a.state() == State::Up && !a.configure({}) && !a.connect(other));
 	a.receive(inbound(AX25_SABM, true, true), 0);
 	checkReply(AX25_UA, true, peer.ssid);
@@ -119,6 +122,8 @@ TEST(ax25_link_incoming, "UNIT-AX25-LINK-002", "One direct peer, mirrored P/F, d
 	checkReply(AX25_DM, true, other.ssid);
 	a.receive(inbound(AX25_DISC, true, true), 0);
 	checkReply(AX25_UA, true, peer.ssid);
+	CHECK(a.state() == State::Releasing);
+	a.txComplete(true, 1);
 	CHECK(a.state() == State::Down && a.result() == Result::Released);
 	a.receive(inbound(AX25_DISC, true, true), 0);
 	checkReply(AX25_DM, true, peer.ssid);
@@ -127,7 +132,10 @@ TEST(ax25_link_incoming, "UNIT-AX25-LINK-002", "One direct peer, mirrored P/F, d
 TEST(ax25_link_retry, "UNIT-AX25-LINK-003", "T1 waits for TX_DONE, handles clock wrap and permits N2 retransmissions") {
 	for (const bool release : {false, true}) {
 		auto a = link();
-		if (release) a.receive(inbound(AX25_SABM, true, true), 0);
+		if (release) {
+			a.receive(inbound(AX25_SABM, true, true), 0);
+			a.txComplete(true, 1);
+		}
 		CHECK(release ? a.disconnect() : a.connect(peer));
 		const auto type = release ? AX25_DISC : AX25_SABM;
 		const auto before = outgoing.size() - 1;
@@ -162,7 +170,9 @@ TEST(ax25_link_late_reply, "UNIT-AX25-LINK-004", "Crossed SABM, late Final cance
 	CHECK(a.state() == State::Down && a.result() == Result::TxFailed && !a.timerRunning());
 	queueAvailable = false;
 	a.receive(inbound(AX25_SABM, true, true), 0);
-	CHECK(a.state() == State::Down && !a.connect(peer));
+	CHECK(a.state() == State::Accepting && !a.connect(peer));
+	a.expire(Ax25Link::T1Ms);
+	CHECK(a.state() == State::Down && a.result() == Result::Timeout);
 }
 
 TEST(ax25_data_window, "UNIT-AX25-DATA-001", "MAXFRAME one and modulo-8 transmit wrap with valid N(R) only") {
@@ -323,4 +333,53 @@ TEST(ax25_data_rx_wrap, "UNIT-AX25-DATA-007", "Receive sequence wraps and I can 
 	a.txComplete(true, 20);
 	a.receive(information(1, 1, true), 30);
 	CHECK(a.txAcknowledged() == 1 && !a.dataPending() && a.rxSequence() == 2);
+}
+
+TEST(ax25_link_delayed_answer, "UNIT-AX25-LINK-005", "A queued SABM answer cannot open a link after its deadline") {
+	auto a = link();
+	const uint32_t start = UINT32_MAX - 100;
+	a.receive(inbound(AX25_SABM, true, true), start);
+	CHECK(a.state() == State::Accepting && !a.timerRunning());
+	a.expire(start + Ax25Link::T1Ms - 1);
+	CHECK(a.waitingForTx());
+	a.expire(start + Ax25Link::T1Ms);
+	CHECK(a.state() == State::Down && a.result() == Result::Timeout && cancelled == 1);
+	a.txComplete(true, start + Ax25Link::T1Ms + 1);
+	CHECK(a.state() == State::Down);
+	a.receive(inbound(AX25_SABM, true, true), start + Ax25Link::T1Ms + 2);
+	a.txComplete(true, start + Ax25Link::T1Ms + 3);
+	CHECK(a.state() == State::Up);
+}
+
+TEST(ax25_link_release_pool, "UNIT-AX25-LINK-006", "DISC survives a temporary full pool and releases after a bounded wait") {
+	for (bool frees : {true, false}) {
+		auto a = connected();
+		queueAvailable = false;
+		a.receive(inbound(AX25_DISC, true, true), 0);
+		CHECK(a.state() == State::Releasing && !a.waitingForTx() && !a.canSendData());
+		CHECK(a.nextWake(0) == Ax25Link::T2Ms);
+		queueAvailable = frees;
+		a.expire(Ax25Link::T2Ms);
+		if (frees) {
+			checkReply(AX25_UA, true, peer.ssid);
+			a.txComplete(true, Ax25Link::T2Ms + 1);
+		} else {
+			CHECK(outgoing.empty());
+			a.expire(Ax25Link::T1Ms);
+		}
+		CHECK(a.state() == State::Down && a.result() == Result::Released);
+	}
+}
+
+TEST(ax25_link_dm_poll, "UNIT-AX25-LINK-007", "A disconnected station answers only commands with Poll set") {
+	auto a = link();
+	a.receive(supervisory(AX25_RR, 0), 0);
+	a.receive(supervisory(AX25_RR, 0, true), 0);
+	a.receive(supervisory(AX25_RR, 0, false, true), 0);
+	CHECK(outgoing.empty());
+	for (auto type : {AX25_RR, AX25_RNR, AX25_REJ, AX25_UI}) {
+		a.receive(inbound(type, true, true), 0);
+		checkReply(AX25_DM, true, peer.ssid);
+	}
+	CHECK(a.state() == State::Down && !a.timerRunning());
 }

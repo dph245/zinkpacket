@@ -960,11 +960,11 @@ K_TIMER_DEFINE(ax25_timer, ax25_timer_wake, nullptr);
 
 static void ax25_link_completed(bool sent, uint32_t now);
 
-static Ax25Link ax25_link([](const ax25_frame &frame, bool tracked) {
+static Ax25Link ax25_link([](const ax25_frame &frame, bool tracked, uint32_t lifetime) {
 	uint8_t bytes[MAX_PACKET_PAYLOAD];
 	size_t length;
 	return ax25_encode(&frame, bytes, sizeof(bytes), &length) == AX25_OK &&
-		companion_mesh.queueAx25Link(bytes, length, tracked ? ax25_link_completed : nullptr);
+		companion_mesh.queueAx25Link(bytes, length, tracked ? ax25_link_completed : nullptr, lifetime);
 }, [] { companion_mesh.cancelAx25LinkTx(); });
 
 static bool configure_ax25_link(const ax25_address &address);
@@ -1128,7 +1128,7 @@ static bool ax25_link_cli(const char *line, char *reply)
 #endif
 			return true;
 		}
-		static const char *const states[] = {"down", "connecting", "up", "disconnecting"};
+		static const char *const states[] = {"down", "connecting", "up", "disconnecting", "accepting", "releasing"};
 		static const char *const results[] = {"none", "connected", "released", "refused", "timeout", "tx-failed"};
 		const auto &local = ax25_link.localAddress();
 		const auto &peer = ax25_link.peerAddress();

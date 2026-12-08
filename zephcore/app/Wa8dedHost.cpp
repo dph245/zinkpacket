@@ -148,9 +148,14 @@ void Wa8dedHost::queryStatus()
 	unsigned state = 0;
 	switch (link.state()) {
 	case State::Down: break;
-	case State::Connecting: state = 1; break;
-	case State::Disconnecting: state = 3; break;
-	case State::Up: state = link.peerIsBusy() ? (sent ? 11 : 8) : (sent ? 6 : 4); break;
+	case State::Connecting:
+	case State::Accepting: state = 1; break;
+	case State::Disconnecting:
+	case State::Releasing: state = 3; break;
+	case State::Up:
+		if (link.localIsBusy()) state = link.peerIsBusy() ? (sent ? 12 : 9) : (sent ? 10 : 7);
+		else state = link.peerIsBusy() ? (sent ? 11 : 8) : (sent ? 6 : 4);
+		break;
 	}
 	char text[40];
 	snprintf(text, sizeof(text), "%u %u %u %u %u %u",
