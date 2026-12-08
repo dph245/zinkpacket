@@ -383,3 +383,53 @@ TEST(ax25_link_dm_poll, "UNIT-AX25-LINK-007", "A disconnected station answers on
 	}
 	CHECK(a.state() == State::Down && !a.timerRunning());
 }
+
+
+TEST(ax25_link_via_endpoint, "UNIT-AX25-LINK-008", "Only fully repeated frames reach the endpoint and the return route is reversed") {
+	auto a = link();
+	const ax25_address hop1{{'D','I','G','I','1'}, 5, 1, true};
+	const ax25_address hop2{{'D','I','G','I','2'}, 5, 2, true};
+	const auto addPath = [&](ax25_frame frame, bool repeated) {
+		frame.address_count = 4;
+		frame.addresses[2] = hop1;
+		frame.addresses[3] = hop2;
+		frame.addresses[3].address_flag = repeated;
+		return frame;
+	};
+	const auto checkReverse = [&](ax25_frame_type type) {
+		const auto& frame = outgoing.back();
+		CHECK(frame.control.type == type && frame.address_count == 4);
+		CHECK(frame.addresses[2].ssid == 2 && frame.addresses[3].ssid == 1);
+		CHECK(!frame.addresses[2].address_flag && !frame.addresses[3].address_flag);
+	};
+
+	a.receive(addPath(inbound(AX25_SABM, true, true), false), 0);
+	CHECK(outgoing.empty() && a.state() == State::Down);
+	a.receive(addPath(inbound(AX25_SABM, true, true), true), 1);
+	checkReverse(AX25_UA);
+	a.txComplete(true, 2);
+	CHECK(a.state() == State::Up);
+	a.receive(information(0), 3);
+	a.receive(addPath(information(0), false), 3);
+	CHECK(!a.hasRxData());
+	a.receive(addPath(information(0, 0, true), true), 4);
+	CHECK(a.hasRxData());
+	checkReverse(AX25_RR);
+	CHECK(a.sendData(payload, sizeof(payload)));
+	checkReverse(AX25_I);
+	a.txComplete(true, 5);
+	a.receive(addPath(supervisory(AX25_RR, 1), true), 6);
+	CHECK(!a.dataPending());
+	a.receive(addPath(inbound(AX25_DISC, true, true), true), 7);
+	checkReverse(AX25_UA);
+	a.txComplete(true, 8);
+	CHECK(a.state() == State::Down);
+
+	CHECK(a.connect("PEER-2 VIA DIGI2-2,DIGI1-1"));
+	checkReverse(AX25_SABM);
+	a.txComplete(true, 9);
+	a.receive(inbound(AX25_UA, false, true), 10);
+	CHECK(a.state() == State::Connecting);
+	a.receive(addPath(inbound(AX25_UA, false, true), true), 11);
+	CHECK(a.state() == State::Up);
+}

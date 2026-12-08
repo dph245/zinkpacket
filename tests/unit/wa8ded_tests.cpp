@@ -249,3 +249,18 @@ TEST(wa8ded_rej_local_busy, "UNIT-WA8DED-007", "Status L reports 13 when local b
 	f.cmd(1, "L");
 	f.reply(1, 1, "1 1 0 0 0 13");
 }
+
+
+TEST(wa8ded_connect_via, "UNIT-WA8DED-008", "Host C accepts an explicit VIA address and emits a routed SABM") {
+	Fixture f;
+	f.enter();
+	CHECK(f.link.configure(local));
+	f.cmd(1, "C PEER-2 VIA");
+	f.reply(1, 2, "CANNOT CONNECT");
+	f.cmd(1, "C PEER-2 VIA DIGI-7");
+	f.reply({1, 0});
+	ax25_frame frame{};
+	CHECK(ax25_decode(radio.data(), radio.size(), &frame) == AX25_OK);
+	CHECK(frame.control.type == AX25_SABM && frame.control.poll_final);
+	CHECK(frame.address_count == 3 && frame.addresses[2].ssid == 7 && !frame.addresses[2].address_flag);
+}
