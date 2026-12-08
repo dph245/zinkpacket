@@ -99,7 +99,7 @@ static void process_kiss_rx();
 #endif
 
 #if ZEPHCORE_USB_STACK || IS_ENABLED(CONFIG_ZEPHCORE_AX25_LINK)
-#include <app/Ax25Address.h>
+#include <mesh/Ax25Address.h>
 #endif
 
 #if ZEPHCORE_USB_STACK

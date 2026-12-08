@@ -9,6 +9,7 @@
 #pragma once
 
 #include <mesh/TxBand.h>
+#include <mesh/Ax25Address.h>
 #include <stdint.h>
 #include <string.h>
 #include "LoRaConfig.h"
@@ -257,6 +258,7 @@ struct NodePrefs {
 	char wifi_pwd[64];
 	uint8_t wifi_enabled;           // 1 = join wifi_ssid when set (upstream default)
 	mesh::TxBand tx_band;           // Optional regional TX limits, JSON only
+	char ax25_digi_call[AX25_ADDRESS_TEXT_SIZE]; // Empty disables UI digipeating
 };
 
 /* Range guards for prefs that came off flash: a blob can be intact and

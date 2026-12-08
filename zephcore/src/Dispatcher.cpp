@@ -1,3 +1,4 @@
+#include <mesh/Ax25Address.h>  // ZEPHCORE
 #include <mesh/Dispatcher.h>
 
 // ZEPHCORE: packet logging (MESH_PACKET_LOGGING) lives in the roles' logRx/logTx
@@ -311,6 +312,24 @@ bool Dispatcher::tryParsePacket(Packet* pkt, const uint8_t* raw, int len) {
   return true;  // success
 }
 
+// ZEPHCORE: only the first unmarked VIA address can authorize a repeat.
+void Dispatcher::digipeatAx25Ui(const uint8_t* raw, size_t length, const ax25_frame& frame) {
+  if (frame.control.type != AX25_UI || frame.address_count <= 2) return;
+  const char* call = getAx25DigiCall();
+  ax25_address local{};
+  if (!parse_ax25_address(call, call + strlen(call), local)) return;
+
+  for (unsigned i = 2; i < frame.address_count; ++i) {
+    const auto& via = frame.addresses[i];
+    if (via.address_flag) continue;
+    if (via.ssid == local.ssid && via.callsign_length == local.callsign_length &&
+        memcmp(via.callsign, local.callsign, local.callsign_length) == 0) {
+      queueValidAx25Frame(raw, length, nullptr, 0, i);
+    }
+    return;
+  }
+}
+
 // ZEPHCORE: consume AX.25 frames before they reach the MeshCore packet pool.
 bool Dispatcher::handleAx25Rx(const uint8_t* raw, int len) {
   ax25_frame frame;
@@ -318,6 +337,7 @@ bool Dispatcher::handleAx25Rx(const uint8_t* raw, int len) {
   if (result == AX25_OK) {
     if (ax25_link_rx) ax25_link_rx(frame);
     else if (ax25_rx_callback) ax25_rx_callback(raw, len - 2);
+    digipeatAx25Ui(raw, len, frame);
     const ax25_address& destination = frame.addresses[0];
     const ax25_address& source = frame.addresses[1];
     printk("AX25 RX src=%.*s-%u dst=%.*s-%u via=%u len=%d info_len=%u rssi_dbm=%d snr_q4=%d fcs=ok crc=%02x%02x\n",
@@ -774,6 +794,13 @@ bool Dispatcher::queueAx25Frame(const uint8_t* frame, size_t length, void (*done
       ax25_decode(frame, length, &decoded) != AX25_OK) {
     return false;
   }
+  return queueValidAx25Frame(frame, length, done, lifetime);
+}
+
+// ZEPHCORE: the original bytes go to the host, only the queued copy changes.
+bool Dispatcher::queueValidAx25Frame(const uint8_t* frame, size_t length,
+                                     void (*done)(bool, uint32_t), uint32_t lifetime, unsigned via) {
+  if (length > MAX_PACKET_PAYLOAD) return false;
   const uint32_t airtime = _radio->getEstAirtimeFor(length);
   if (!txFrameAllowed(airtime)) return false;
   Packet* packet = obtainNewPacket();
@@ -782,6 +809,12 @@ bool Dispatcher::queueAx25Frame(const uint8_t* frame, size_t length, void (*done
   packet->header = 0;
   packet->payload_len = length;
   memcpy(packet->payload, frame, length);
+  if (via) {
+    packet->payload[via * (AX25_CALLSIGN_SIZE + 1) + AX25_CALLSIGN_SIZE] |= 0x80;  // VIA H bit
+    const uint16_t fcs = ax25_fcs(packet->payload, length - 2);
+    packet->payload[length - 2] = uint8_t(fcs);
+    packet->payload[length - 1] = uint8_t(fcs >> 8);
+  }
   if (done) {
     ax25_link_tx = packet;
     ax25_link_done = done;

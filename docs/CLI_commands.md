@@ -256,7 +256,7 @@ rule examples: [FORWARDER.md](FORWARDER.md).
 **Per-radio keys** (`get`/`set`): `name`, `radio`, `freq`, `tx`, `af`, `dutycycle`, `rxdelay`, `txdelay`,
 `direct.txdelay`, `int.thresh`, `agc.reset.interval`, `cad.auto`, `cad.busycap`, `cad.ceiling`, `cad.offset`,
 `cad.reset`, `cad.stats`, `probe.interval`, `lbt.cadsym`, `lbt.stats`, `freqerr`, `dc.restarts`, `extra.sf`, `radio.rxgain`,
-`radio.fem.rxgain`, `radio.txband`, `rxduty`, `advert.interval`, `flood.advert.interval`, `path.hash.mode`.
+`radio.fem.rxgain`, `radio.txband`, `ax25.digi`, `rxduty`, `advert.interval`, `flood.advert.interval`, `path.hash.mode`.
 **Per-radio commands**: `tempradio`, `advert`, `advert.zerohop`, `stats-radio`, `stats-packets`,
 `discover.neighbors`.
 
@@ -383,6 +383,20 @@ On the Heltec V3, use the [UART/BLE Companion build](ZINKPACKET_SPRINT_3.md)
 at 115200 baud, 8N1. MeshCore and AX.25 use the same radio preset and airtime
 budget. If `radio.txband` is configured, the full occupied LoRa channel
 must fit within it.
+
+## AX.25 UI Digipeating
+
+| Command | Description |
+| --- | --- |
+| `get ax25.digi` | Shows the configured callsign and SSID or `off`. |
+| `set ax25.digi CALL[-SSID]` | Enables explicit VIA forwarding for this uppercase callsign. An omitted SSID means 0. |
+| `set ax25.digi off` | Disables forwarding. This is the default. |
+
+Use the local CLI. The setting is saved immediately in `prefs.json` and
+applies to AX.25 UI frames with the configured callsign and SSID as their
+first unused VIA address. On Forwarders use `ax25.digi.a` and `ax25.digi.b`.
+KISS hosts can supply the VIA path when originating UI frames. The
+existing AX.25 TX size limit applies.
 
 ## Companion AX.25 Link
 

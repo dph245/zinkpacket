@@ -268,6 +268,13 @@ airtime budget and spaces transmissions. See [ADR 0019](adr/0019-shared-regional
 With the optional interval off, only the selected MeshCore management packet
 can use the legacy low-credit exception.
 
+Optional AX.25 UI digipeating uses the first VIA address with H clear.
+When that address matches the radio's configured callsign and SSID, the
+Dispatcher marks H in the queued copy and recalculates its FCS. The copy
+shares the packet pool, CAD and airtime budget. The ingress bytes are
+delivered to the selected AX.25 owner as received. See
+[ADR 0020](adr/0020-ax25-ui-digipeating.md).
+
 The [AX.25 KISS build](ZINKPACKET_SPRINT_4.md) connects a dedicated UART
 to the same Dispatcher. It accepts KISS port 0 Data and sends accepted
 AX.25 receptions back to the host without their on-air FCS. MeshCore

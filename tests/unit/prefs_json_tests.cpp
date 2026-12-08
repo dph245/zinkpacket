@@ -243,3 +243,26 @@ TEST(pjson_tx_band, "UNIT-PJSON-010", "The optional regional TX configuration va
 	CHECK(serverPrefsFromJson(q, server));
 	CHECK(q.tx_band.valid() && q.tx_band.duty_permille == 1);
 }
+
+
+TEST(pjson_ax25_digi, "UNIT-PJSON-011", "An explicit digipeater callsign persists and old defaults leave it disabled") {
+	NodePrefs p = defaults();
+	CHECK(p.ax25_digi_call[0] == '\0');
+	strcpy(p.ax25_digi_call, "DIGI15-15");
+	MemStream companion;
+	CHECK(companionPrefsToJson(p, companion));
+	NodePrefs q = defaults();
+	CHECK(companionPrefsFromJson(q, companion));
+	CHECK(strcmp(q.ax25_digi_call, "DIGI15-15") == 0);
+	MemStream server;
+	CHECK(serverPrefsToJson(p, server));
+	q = defaults();
+	CHECK(serverPrefsFromJson(q, server));
+	CHECK(strcmp(q.ax25_digi_call, "DIGI15-15") == 0);
+	ax25_address address{};
+	CHECK(parse_ax25_address(q.ax25_digi_call, q.ax25_digi_call + strlen(q.ax25_digi_call), address));
+	CHECK(address.callsign_length == 6 && address.ssid == 15);
+	const char invalid[] = "digi";
+	address = {};
+	CHECK(!parse_ax25_address(invalid, invalid + sizeof(invalid) - 1, address));
+}

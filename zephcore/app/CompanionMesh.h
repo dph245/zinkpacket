@@ -263,6 +263,7 @@ protected:
 
 	uint8_t getDutyCyclePercent() const override;
 	mesh::TxBand getTxBand() const override { return prefs.tx_band; }
+	const char* getAx25DigiCall() const override { return prefs.ax25_digi_call; }
 	uint32_t getLbtCeilingMs() const override { return (uint32_t)prefs.cad_ceiling * 1000U; }
 	uint8_t getExtraAckTransmitCount() const override;
 

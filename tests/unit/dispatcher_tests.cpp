@@ -334,6 +334,102 @@ TEST(dispatch_ax25_link, "UNIT-DISPATCH-AX25-004", "Exclusive ingress and only t
 	f.dispatcher.loop();
 	CHECK(linkRx == 1 && kissRx == 1);
 }
+namespace {
+std::vector<uint8_t> digiFrame(const ax25_address& first, const ax25_address& second, ax25_frame_type type = AX25_UI)
+{
+	ax25_frame frame{};
+	frame.address_count = 4;
+	frame.addresses[0] = {{'D','E','S','T'}, 4, 1, true};
+	frame.addresses[1] = {{'S','R','C'}, 3, 0, false};
+	frame.addresses[2] = first;
+	frame.addresses[3] = second;
+	frame.control.type = type;
+	const uint8_t data[] = {0, 0xc0, 0xdb, 0xff};
+	if (type == AX25_UI) {
+		frame.pid[0] = 0xff;
+		frame.pid[1] = 0xf0;
+		frame.pid_length = 2;
+		frame.control.poll_final = true;
+		frame.information = data;
+		frame.information_length = sizeof(data);
+	}
+	uint8_t bytes[AX25_MAX_FRAME_SIZE];
+	size_t written;
+	CHECK(ax25_encode(&frame, bytes, sizeof(bytes), &written) == AX25_OK);
+	return {bytes, bytes + written};
+}
+
+constexpr ax25_address digi{{'D','I','G','I'}, 4, 15, false};
+constexpr ax25_address previous{{'P','R','E','V'}, 4, 0, true};
+}
+
+TEST(dispatch_digipeat_ui, "UNIT-DISPATCH-AX25-010", "UI digipeating changes only the next VIA H bit and the FCS") {
+	Fixture f;
+	f.begin();
+	f.dispatcher.digi_call = "DIGI-15";
+	const auto input = digiFrame(previous, digi);
+	auto expected = input;
+	expected[27] |= 0x80;
+	const uint16_t fcs = ax25_fcs(expected.data(), expected.size() - 2);
+	expected[expected.size() - 2] = uint8_t(fcs);
+	expected.back() = uint8_t(fcs >> 8);
+	static std::vector<uint8_t> hostBytes;
+	hostBytes.clear();
+	f.dispatcher.setAx25RxCallback([](const uint8_t* body, size_t length) {
+		hostBytes.assign(body, body + length);
+	});
+	f.radio.incoming.push_back(input);
+	f.radio.incoming.push_back({0x3e, 0, 'M'});
+	f.dispatcher.loop();
+	CHECK(hostBytes == std::vector<uint8_t>(input.begin(), input.end() - 2));
+	CHECK(f.dispatcher.received.size() == 1 && f.dispatcher.received.front().payload[0] == 'M');
+	CHECK(f.radio.sent == std::vector<std::vector<uint8_t>>{expected});
+	f.complete();
+	CHECK(f.dispatcher.getNumSentAx25() == 1 && f.dispatcher.getTotalAirTime() == 100);
+	CHECK(f.pool.getFreeCount() == 32);
+}
+
+TEST(dispatch_digipeat_gate, "UNIT-DISPATCH-AX25-011", "Only an enabled matching first unused VIA in a valid UI frame repeats") {
+	Fixture f;
+	f.dispatcher.window = 10000;
+	f.begin();
+	const auto input = digiFrame(previous, digi);
+	f.radio.incoming.push_back(input);
+	f.dispatcher.loop();
+	CHECK(f.radio.attempts == 0);
+
+	f.dispatcher.digi_call = "DIGI-15";
+	auto unused = previous;
+	unused.address_flag = false;
+	auto wrongSsid = digi;
+	wrongSsid.ssid = 0;
+	auto used = digi;
+	used.address_flag = true;
+	auto badFcs = input;
+	badFcs.back() ^= 1;
+	f.radio.incoming = {digiFrame(unused, digi), digiFrame(previous, wrongSsid),
+		digiFrame(previous, used), digiFrame(previous, digi, AX25_SABM), badFcs,
+		std::vector<uint8_t>(ax25Ui, ax25Ui + sizeof(ax25Ui))};
+	f.dispatcher.loop();
+	CHECK(f.radio.attempts == 0 && f.pool.getFreeCount() == 32);
+
+	f.dispatcher.tx_band = {902000000, 928000000, 90};
+	f.radio.frequency = 900000000;
+	f.radio.incoming.push_back(input);
+	f.dispatcher.loop();
+	CHECK(f.radio.attempts == 0 && f.pool.getFreeCount() == 32);
+
+	f.clock.now += 2000;
+	f.radio.frequency = 915000000;
+	f.dispatcher.setAx25LinkRx(+[](const ax25_frame&) {});
+	CHECK(!f.dispatcher.queueAx25(input.data(), input.size()));
+	f.radio.incoming.push_back(input);
+	f.dispatcher.loop();
+	CHECK(f.radio.attempts == 1);
+	f.complete();
+	CHECK(f.pool.getFreeCount() == 32);
+}
+
 TEST(dispatch_maintenance, "UNIT-DISPATCH-011", "Maintenance never consumes TX completion and reports CAD changes") {
     Fixture f; f.begin(); f.dispatcher.sendPacket(f.packet(), 0); f.dispatcher.loop();
     f.radio.completion = true; auto queries = f.radio.completion_queries;
