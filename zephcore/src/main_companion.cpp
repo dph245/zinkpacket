@@ -79,6 +79,9 @@ BUILD_ASSERT(!IS_ENABLED(CONFIG_SHELL_BACKEND_SERIAL) ||
 BUILD_ASSERT(CONFIG_ZEPHCORE_AX25_KISS_TCP_PORT != CONFIG_ZEPHCORE_TCP_PORT,
 	     "KISS and MeshCore Companion must listen on different TCP ports");
 #endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS_BLE)
+#include <adapters/ble/BleAx25Kiss.h>
+#endif
 
 #define ZEPHCORE_KISS_ACTIVE (IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS) || \
 			      IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS_TCP))
@@ -665,6 +668,10 @@ static bool companion_transport_tx_idle(void)
 #if IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS)
 static ZephyrUartStream kiss_uart;
 static Ax25Kiss ax25_kiss(kiss_uart, companion_mesh);
+#if IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS_BLE)
+static bool kiss_uart_ready;
+static BleAx25Kiss ble_ax25_kiss(companion_mesh);
+#endif
 #elif IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS_TCP)
 static TcpAx25Kiss ax25_kiss(companion_mesh);
 #endif
@@ -672,7 +679,12 @@ static TcpAx25Kiss ax25_kiss(companion_mesh);
 #if ZEPHCORE_KISS_ACTIVE
 static void process_kiss_rx()
 {
+#if IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS_BLE)
+	if (kiss_uart_ready) ax25_kiss.poll();
+	ble_ax25_kiss.poll();
+#else
 	ax25_kiss.poll();
+#endif
 }
 #endif
 
@@ -853,6 +865,12 @@ static void companion_cli_exec(const char *line, uint32_t sender_timestamp,
 			       uint8_t reply_hdr_used, char *reply)
 {
 	reply[0] = '\0';
+#if IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS_BLE)
+	if (sender_timestamp == 0 && strcmp(line, "get kiss.ble.stats") == 0) {
+		ble_ax25_kiss.formatStats(reply, CLI_REPLY_SIZE);
+		return;
+	}
+#endif
 #if ZEPHCORE_KISS_ACTIVE
 	if (sender_timestamp == 0 && strcmp(line, "get kiss.stats") == 0) {
 		ax25_kiss.formatStats(reply, CLI_REPLY_SIZE);
@@ -1367,12 +1385,20 @@ int main(void)
 
 	k_event_init(&mesh_events);
 
+#if IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS_BLE)
+	kiss_uart_ready = kiss_uart.begin(DEVICE_DT_GET(AX25_KISS_UART), link_on_rx, nullptr);
+	if (!kiss_uart_ready) LOG_ERR("AX.25 KISS UART could not start");
+	ble_ax25_kiss.start(link_on_rx);
+	companion_mesh.setAx25RxCallback([](const uint8_t *frame, size_t length) {
+		if (kiss_uart_ready) ax25_kiss.onPacket(frame, length);
+		ble_ax25_kiss.onPacket(frame, length);
+	});
+#elif ZEPHCORE_KISS_ACTIVE
 #if IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS)
 	if (kiss_uart.begin(DEVICE_DT_GET(AX25_KISS_UART), link_on_rx, nullptr)) {
 #elif IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS_TCP)
 	if (ax25_kiss.start(CONFIG_ZEPHCORE_AX25_KISS_TCP_PORT, link_on_rx)) {
 #endif
-#if ZEPHCORE_KISS_ACTIVE
 		companion_mesh.setAx25RxCallback([](const uint8_t *frame, size_t length) {
 			ax25_kiss.onPacket(frame, length);
 		});
