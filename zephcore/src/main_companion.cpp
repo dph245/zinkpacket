@@ -82,6 +82,11 @@ BUILD_ASSERT(CONFIG_ZEPHCORE_AX25_KISS_TCP_PORT != CONFIG_ZEPHCORE_TCP_PORT,
 #if IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS_BLE)
 #include <adapters/ble/BleAx25Kiss.h>
 #endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_AX25_LINK)
+#include <app/Ax25Link.h>
+static void process_ax25_t1();
+static bool ax25_link_cli(const char *line, char *reply);
+#endif
 
 #define ZEPHCORE_KISS_ACTIVE (IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS) || \
 			      IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS_TCP))
@@ -142,6 +147,11 @@ extern "C" void bt_ctlr_assert_handle(char *file, uint32_t line)
 #define MESH_EVENT_CONTACT_ITER  BIT(MESH_EVENT_ROLE_BASE + 3)  /* Continue contact-dump iteration on main thread */
 #define MESH_EVENT_LINK          BIT(MESH_EVENT_ROLE_BASE + 4)  /* A transport connected or disconnected */
 #define MESH_EVENT_PERSIST       BIT(MESH_EVENT_ROLE_BASE + 5)  /* Flush deferred writes: a reboot/power-off waits on it */
+#if IS_ENABLED(CONFIG_ZEPHCORE_AX25_LINK)
+#define MESH_EVENT_AX25_T1       BIT(MESH_EVENT_ROLE_BASE + 6)
+#else
+#define MESH_EVENT_AX25_T1       0
+#endif
 
 #ifdef ZEPHCORE_LORA
 static void save_prefs_to_flash(void);
@@ -151,7 +161,7 @@ static void power_policy_tick(void);
 #define MESH_EVENT_BASE          (MESH_EVENT_LORA_RX | MESH_EVENT_LORA_TX_DONE | \
 	MESH_EVENT_BLE_RX | MESH_EVENT_HOUSEKEEPING | MESH_EVENT_UI_ACTION |  \
 	MESH_EVENT_GPS_ACTION | MESH_EVENT_TX_DRAIN | MESH_EVENT_PREFS_DIRTY | \
-	MESH_EVENT_CONTACT_ITER | MESH_EVENT_LINK | MESH_EVENT_PERSIST)
+	MESH_EVENT_CONTACT_ITER | MESH_EVENT_LINK | MESH_EVENT_PERSIST | MESH_EVENT_AX25_T1)
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_JOYSTICK)
 #define MESH_EVENT_ALL           (MESH_EVENT_BASE | MESH_EVENT_JOYSTICK_LOOP)
 #else
@@ -493,6 +503,9 @@ static void mesh_event_loop(void)
 			       MESH_EVENT_HOUSEKEEPING))) {
 			companion_mesh_ptr->loop();
 		}
+#if IS_ENABLED(CONFIG_ZEPHCORE_AX25_LINK)
+		if (events & MESH_EVENT_AX25_T1) process_ax25_t1();
+#endif
 
 		if (events & MESH_EVENT_HOUSEKEEPING) {
 			/* Noise floor, adaptive-CAD probe, RX watchdog: never on
@@ -865,6 +878,9 @@ static void companion_cli_exec(const char *line, uint32_t sender_timestamp,
 			       uint8_t reply_hdr_used, char *reply)
 {
 	reply[0] = '\0';
+#if IS_ENABLED(CONFIG_ZEPHCORE_AX25_LINK)
+	if (sender_timestamp == 0 && ax25_link_cli(line, reply)) return;
+#endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS_BLE)
 	if (sender_timestamp == 0 && strcmp(line, "get kiss.ble.stats") == 0) {
 		ble_ax25_kiss.formatStats(reply, CLI_REPLY_SIZE);
@@ -921,8 +937,8 @@ static void companion_cli_exec(const char *line, uint32_t sender_timestamp,
 	companion_cli.handleCommand(sender_timestamp, line, reply);
 }
 
-#if ZEPHCORE_USB_STACK
-static bool ax25_uart_address(const char *begin, const char *end, ax25_address &address)
+#if ZEPHCORE_USB_STACK || IS_ENABLED(CONFIG_ZEPHCORE_AX25_LINK)
+static bool parse_ax25_address(const char *begin, const char *end, ax25_address &address)
 {
 	while (begin != end && *begin != '-') {
 		if (address.callsign_length == AX25_CALLSIGN_SIZE) {
@@ -948,7 +964,102 @@ static bool ax25_uart_address(const char *begin, const char *end, ax25_address &
 	}
 	return address.ssid <= 15;
 }
+#endif
 
+#if IS_ENABLED(CONFIG_ZEPHCORE_AX25_LINK)
+static void ax25_t1_wake(struct k_timer *)
+{
+	k_event_post(&mesh_events, MESH_EVENT_AX25_T1);
+}
+K_TIMER_DEFINE(ax25_t1, ax25_t1_wake, nullptr);
+
+static void ax25_link_completed(bool sent, uint32_t now);
+
+static Ax25Link ax25_link([](const ax25_frame &frame, bool tracked) {
+	uint8_t bytes[AX25_MIN_FRAME_SIZE];
+	size_t length;
+	return ax25_encode(&frame, bytes, sizeof(bytes), &length) == AX25_OK &&
+		companion_mesh.queueAx25Link(bytes, length, tracked ? ax25_link_completed : nullptr);
+}, [] { companion_mesh.cancelAx25LinkTx(); });
+
+static void update_ax25_t1()
+{
+	if (ax25_link.timerRunning()) {
+		const auto delay = ax25_link.remaining(k_uptime_get_32());
+		k_timer_start(&ax25_t1, K_MSEC(MAX(delay, 1U)), K_NO_WAIT);
+	} else {
+		k_timer_stop(&ax25_t1);
+	}
+}
+
+static void ax25_link_completed(bool sent, uint32_t now)
+{
+	ax25_link.txComplete(sent, now);
+	update_ax25_t1();
+}
+
+static void process_ax25_t1()
+{
+	ax25_link.expire(k_uptime_get_32());
+	update_ax25_t1();
+}
+
+static bool ax25_link_cli(const char *line, char *reply)
+{
+	using State = Ax25Link::State;
+	if (strcmp(line, "get ax25.link") == 0) {
+		if (!ax25_link.enabled()) {
+			strcpy(reply, "mode=kiss");
+			return true;
+		}
+		static const char *const states[] = {"down", "connecting", "up", "disconnecting"};
+		static const char *const results[] = {"none", "connected", "released", "refused", "timeout", "tx-failed"};
+		const auto &local = ax25_link.localAddress();
+		const auto &peer = ax25_link.peerAddress();
+		snprintf(reply, CLI_REPLY_SIZE,
+			 "mode=link local=%.*s-%u peer=%.*s-%u state=%s pending=%u attempts=%u t1_ms=%u result=%s",
+			 (int)local.callsign_length, local.callsign, (unsigned)local.ssid,
+			 (int)peer.callsign_length, peer.callsign, (unsigned)peer.ssid,
+			 states[(unsigned)ax25_link.state()], (unsigned)ax25_link.waitingForTx(),
+			 ax25_link.attempts(), ax25_link.remaining(k_uptime_get_32()),
+			 results[(unsigned)ax25_link.result()]);
+		return true;
+	}
+	constexpr char setLocal[] = "set ax25.local ";
+	constexpr char connect[] = "ax25 connect ";
+	if (strncmp(line, setLocal, sizeof(setLocal) - 1) == 0) {
+		const char *arg = line + sizeof(setLocal) - 1;
+		ax25_address address{};
+		if (ax25_link.state() != State::Down || !companion_mesh.ax25TxIdle()) {
+			strcpy(reply, "Error: AX25 link or transmit active");
+		} else if ((strcmp(arg, "off") != 0 && !parse_ax25_address(arg, arg + strlen(arg), address)) ||
+			   !ax25_link.configure(address)) {
+			strcpy(reply, "Usage: set ax25.local CALL[-SSID]|off");
+		} else {
+			companion_mesh.setAx25LinkRx(ax25_link.enabled() ? +[](const ax25_frame &frame) {
+				ax25_link.receive(frame);
+				update_ax25_t1();
+			} : nullptr);
+			strcpy(reply, ax25_link.enabled() ? "OK - AX25 link mode" : "OK - AX25 KISS mode");
+		}
+		return true;
+	}
+	if (strncmp(line, connect, sizeof(connect) - 1) == 0) {
+		const char *arg = line + sizeof(connect) - 1;
+		ax25_address peer{};
+		bool queued = parse_ax25_address(arg, arg + strlen(arg), peer) && ax25_link.connect(peer);
+		strcpy(reply, queued ? "OK - SABM queued" : "Error: cannot queue SABM");
+		return true;
+	}
+	if (strcmp(line, "ax25 disconnect") == 0) {
+		strcpy(reply, ax25_link.disconnect() ? "OK - DISC queued" : "Error: cannot queue DISC");
+		return true;
+	}
+	return false;
+}
+#endif
+
+#if ZEPHCORE_USB_STACK
 static void ax25_uart_command(const char *command, char *reply)
 {
 	if (strcmp(command, "stats") == 0) {
@@ -963,8 +1074,8 @@ static void ax25_uart_command(const char *command, char *reply)
 	const char *text = destination ? strchr(destination + 1, ' ') : nullptr;
 	ax25_frame ui = {};
 	if (!text || text[1] == '\0' ||
-	    !ax25_uart_address(source, destination, ui.addresses[1]) ||
-	    !ax25_uart_address(destination + 1, text, ui.addresses[0])) {
+	    !parse_ax25_address(source, destination, ui.addresses[1]) ||
+	    !parse_ax25_address(destination + 1, text, ui.addresses[0])) {
 		strcpy(reply, "Usage: ax25 send SOURCE[-SSID] DEST[-SSID] TEXT");
 		return;
 	}
@@ -991,7 +1102,7 @@ static void ax25_uart_command(const char *command, char *reply)
 static void companion_cli_run(const char *line)
 {
 	char reply[COMPANION_CLI_PREFIX_ROOM + CLI_REPLY_SIZE];
-	if (strncmp(line, "ax25 ", 5) == 0) {
+	if (strncmp(line, "ax25 send ", 10) == 0 || strcmp(line, "ax25 stats") == 0) {
 		ax25_uart_command(line + 5, reply);
 	} else {
 		companion_mesh.handleCommand(line, 0, reply);

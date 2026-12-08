@@ -278,6 +278,12 @@ byte buffers. The mesh thread continues to own AX.25 and radio scheduling.
 The profile includes the existing [UART setup console](ZINKPACKET_SPRINT_6.md)
 so the device can join Wi-Fi without an existing Companion connection.
 
+The [AX.25 link layer](ZINKPACKET_SPRINT_8.md) handles direct modulo-8
+setup and release on the mesh thread. Transparent KISS owns AX.25 at boot.
+The local CLI can hand ownership to the firmware at an idle AX.25 TX
+boundary. Its SABM and DISC share the existing dispatcher queue.
+Only the tracked command's successful radio completion arms T1.
+
 The Dispatcher runs a tight loop:
 
 ```

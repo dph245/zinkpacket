@@ -1,0 +1,31 @@
+# 0017 AX.25 link ownership and T1
+
+## Context
+
+A transparent KISS host can run its own AX.25 link state machine. A
+firmware state machine listening to the same traffic could send a
+second or conflicting response. The shared radio queue can also hold
+AX.25 traffic for CAD or airtime pacing after a local connect request.
+
+## Decision
+
+Boot with transparent KISS. A local command can assign AX.25 ownership
+to the firmware when its link is down and the shared Dispatcher has
+neither queued nor active AX.25 TX. At that boundary the Dispatcher
+switches both ingress delivery and permission for raw host AX.25 TX.
+
+Keep the link state machine on the mesh thread. Its one outstanding
+command uses the existing Dispatcher packet pool and queue. A
+packet-specific callback carries the radio's successful completion or
+a terminal failure. Arm T1 only on successful completion, using the
+monotonic clock. The timer only posts an event to the mesh thread.
+
+## Consequences
+
+MeshCore and AX.25 still share CAD, ordering and airtime accounting.
+KISS can host its own link after ownership returns. The on-device
+mode begins with direct modulo-8 establishment and release.
+
+## Status
+
+Accepted in ZInkPacket Sprint 8.

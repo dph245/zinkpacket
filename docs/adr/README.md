@@ -20,3 +20,4 @@ restructure; most describe decisions taken earlier. The system view is in [../DE
 | [0014](0014-repeater-twin-guard.md) | A repeater does not re-flood a damaged copy (1-24 bits off) of a flood it forwarded; `twin.guard`, default on |
 | [0015](0015-forwarder-role.md) | Forwarder role: two radios, one node, forward only (never repeat); `prefs_b.json` and `fwd` rules |
 | [0016](0016-sx126x-on-shared-lora-radio.md) | The native radios (SX126x, LR11xx, LR20xx) run on upstream's `lora_radio.c`: generic hooks in patch 0021, ZephCore operations in `lora_radio_zc.c` |
+| [0017](0017-ax25-link-ownership.md) | One AX.25 owner and T1 tied to the exact Dispatcher TX completion |

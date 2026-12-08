@@ -168,6 +168,7 @@ void Dispatcher::loop() {
       _radio->onSendFinished();
       if (outbound->_zc_ax25_tx) {
         n_sent_ax25++;
+        finishAx25LinkTx(outbound, true);  // ZEPHCORE: only a consumed TX_DONE starts T1
       } else {
         logTx(outbound, 2 + outbound->getPathByteLen() + outbound->payload_len);
         if (outbound->isRouteFlood()) {
@@ -187,6 +188,8 @@ void Dispatcher::loop() {
       if (outbound_in_srd_band) accountTx();
       if (!outbound->_zc_ax25_tx) {
         logTxFail(outbound, 2 + outbound->getPathByteLen() + outbound->payload_len);
+      } else {
+        finishAx25LinkTx(outbound, false);  // ZEPHCORE: no successful TX verdict
       }
 
       releasePacket(outbound);  // return to pool
@@ -311,7 +314,8 @@ bool Dispatcher::handleAx25Rx(const uint8_t* raw, int len) {
   ax25_frame frame;
   const ax25_result result = ax25_decode(raw, len, &frame);
   if (result == AX25_OK) {
-    if (ax25_rx_callback) ax25_rx_callback(raw, len - 2);
+    if (ax25_link_rx) ax25_link_rx(frame);
+    else if (ax25_rx_callback) ax25_rx_callback(raw, len - 2);
     const ax25_address& destination = frame.addresses[0];
     const ax25_address& source = frame.addresses[1];
     printk("AX25 RX src=%.*s-%u dst=%.*s-%u via=%u len=%d info_len=%u rssi_dbm=%d snr_q4=%d fcs=ok crc=%02x%02x\n",
@@ -651,6 +655,7 @@ void Dispatcher::checkSend() {
 
     if (len + outbound->payload_len > MAX_TRANS_UNIT) {
       MESH_DEBUG_PRINTLN("%s Dispatcher::checkSend(): FATAL: Invalid packet queued... too long, len=%d", getLogDateTime(), len + outbound->payload_len);
+      finishAx25LinkTx(outbound, false);  // ZEPHCORE
       _mgr->free(outbound);
       outbound = NULL;
     } else {
@@ -660,6 +665,7 @@ void Dispatcher::checkSend() {
       if ((outbound->_zc_ax25_tx && !in_srd_band) ||
           (in_srd_band && (airtime == 0 || airtime >= SRD_MAX_FRAME_MS))) {
         if (outbound->_zc_ax25_tx) printk("AX25 TX dropped: channel or airtime outside SRD profile\n");
+        finishAx25LinkTx(outbound, false);  // ZEPHCORE
         _mgr->free(outbound);
         outbound = NULL;
         notifyTxQueued(0);
@@ -747,6 +753,15 @@ void Dispatcher::sendPacket(Packet* packet, uint8_t priority, uint32_t delay_mil
 
 // ZEPHCORE: queue the already encoded frame without a MeshCore header.
 bool Dispatcher::queueAx25(const uint8_t* frame, size_t length) {
+  return !ax25_link_rx && queueAx25Frame(frame, length, nullptr);
+}
+
+// ZEPHCORE: requests and responses use the same validated queue as transparent KISS.
+bool Dispatcher::queueAx25Link(const uint8_t* frame, size_t length, void (*done)(bool, uint32_t)) {
+  return ax25_link_rx && (!done || !ax25_link_tx) && queueAx25Frame(frame, length, done);
+}
+
+bool Dispatcher::queueAx25Frame(const uint8_t* frame, size_t length, void (*done)(bool, uint32_t)) {
   ax25_frame decoded;
   if (!isSrdTxBand() || length > MAX_PACKET_PAYLOAD ||
       ax25_decode(frame, length, &decoded) != AX25_OK) {
@@ -760,7 +775,44 @@ bool Dispatcher::queueAx25(const uint8_t* frame, size_t length) {
   packet->header = 0;
   packet->payload_len = length;
   memcpy(packet->payload, frame, length);
+  if (done) {
+    ax25_link_tx = packet;
+    ax25_link_done = done;
+  }
   sendPacket(packet, 0);  // Same priority as ordinary direct MeshCore sends.
+  return true;
+}
+
+// ZEPHCORE: release a tracked command exactly once, regardless of terminal verdict.
+void Dispatcher::finishAx25LinkTx(Packet* packet, bool sent) {
+  if (packet != ax25_link_tx) return;
+  auto done = ax25_link_done;
+  ax25_link_tx = nullptr;
+  ax25_link_done = nullptr;
+  done(sent, (uint32_t)_ms->getMillis());
+}
+
+// ZEPHCORE: a late Final can supersede a queued retry. An already started
+// transmit keeps its normal radio and airtime lifecycle, with no link callback.
+void Dispatcher::cancelAx25LinkTx() {
+  auto* packet = ax25_link_tx;
+  if (!packet) return;
+  ax25_link_tx = nullptr;
+  ax25_link_done = nullptr;
+  for (int i = 0; i < _mgr->getOutboundTotal(); ++i) {
+    if (_mgr->getOutboundByIdx(i) == packet) {
+      releasePacket(_mgr->removeOutboundByIdx(i));
+      break;
+    }
+  }
+}
+
+// ZEPHCORE: the AX.25 owner changes only at an idle boundary, independently of MeshCore.
+bool Dispatcher::ax25TxIdle() const {
+  if (outbound && outbound->_zc_ax25_tx) return false;
+  for (int i = 0; i < _mgr->getOutboundTotal(); ++i) {
+    if (_mgr->getOutboundByIdx(i)->_zc_ax25_tx) return false;
+  }
   return true;
 }
 

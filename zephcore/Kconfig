@@ -284,6 +284,14 @@ config ZEPHCORE_AX25_KISS_TCP_PORT
 	range 1 65535
 	default 8001
 
+config ZEPHCORE_AX25_LINK
+	bool "On-device AX.25 modulo-8 link establishment"
+	depends on ZEPHCORE_AX25_KISS || ZEPHCORE_AX25_KISS_TCP
+	default y
+	help
+	  A single direct AX.25 link, enabled locally at runtime.
+	  KISS owns AX.25 by default on every boot.
+
 config ZVFS_EVENTFD_ADD_SIZE_AX25_KISS
 	int
 	depends on ZEPHCORE_AX25_KISS_TCP
