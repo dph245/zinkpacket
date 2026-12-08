@@ -12,3 +12,6 @@
 - The ZInkPacket AX.25 link can send and receive binary data from the
   local CLI with one outstanding I frame and RR/RNR/REJ flow control.
   [Commands and hardware results](../docs/ZINKPACKET_SPRINT_9.md)
+- The ZInkPacket Heltec BLE profile can switch the USB-UART between
+  transparent KISS and single-channel WA8DED. The Companion is available
+  over BLE. [WA8DED commands and XPacket setup](../docs/ZINKPACKET_SPRINT_10.md)

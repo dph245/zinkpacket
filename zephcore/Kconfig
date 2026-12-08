@@ -292,6 +292,14 @@ config ZEPHCORE_AX25_LINK
 	  A single direct AX.25 link, enabled locally at runtime.
 	  KISS owns AX.25 by default on every boot.
 
+config ZEPHCORE_WA8DED
+	bool "Selectable WA8DED host mode on the AX.25 UART"
+	depends on ZEPHCORE_AX25_KISS_BLE && ZEPHCORE_AX25_LINK
+	default y
+	help
+	  Select WA8DED on the existing AX.25 UART through the local
+	  Companion CLI. Transparent KISS is the UART default at boot.
+
 config ZVFS_EVENTFD_ADD_SIZE_AX25_KISS
 	int
 	depends on ZEPHCORE_AX25_KISS_TCP

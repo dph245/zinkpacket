@@ -51,6 +51,8 @@ add_executable(zephcore_unit
   unit/kiss_modem_tests.cpp
   unit/ax25_link_tests.cpp
   ${PRODUCTION}/app/Ax25Link.cpp
+  unit/wa8ded_tests.cpp
+  ${PRODUCTION}/app/Wa8dedHost.cpp
   unit/chat_contacts_tests.cpp
   unit/env_sensor_tests.cpp
   unit/eink_status_tests.cpp

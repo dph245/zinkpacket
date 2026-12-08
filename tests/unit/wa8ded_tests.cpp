@@ -1,0 +1,183 @@
+/* SPDX-License-Identifier: MIT */
+#include "test.h"
+#include <app/Wa8dedHost.h>
+#include <deque>
+#include <string>
+
+namespace {
+class TestStream : public Stream {
+public:
+	std::deque<uint8_t> in;
+	std::vector<uint8_t> out;
+	int room = 1024;
+	int available() override { return in.size(); }
+	int availableForWrite() override { return room - out.size(); }
+	int peek() override { return in.empty() ? -1 : in.front(); }
+	int read() override {
+		const int value = peek();
+		if (!in.empty()) in.pop_front();
+		return value;
+	}
+	size_t write(uint8_t byte) override { return write(&byte, 1); }
+	size_t write(const uint8_t *bytes, size_t length) override {
+		CHECK(length <= size_t(availableForWrite()));
+		out.insert(out.end(), bytes, bytes + length);
+		return length;
+	}
+};
+
+Ax25Link *activeLink;
+std::vector<uint8_t> radio;
+const ax25_address local{{'L','O','C'}, 3, 1, false};
+const ax25_address peer{{'P','E','E','R'}, 4, 2, false};
+
+struct Fixture {
+	TestStream stream;
+	Ax25Link link{[](const ax25_frame &frame, bool) {
+		uint8_t bytes[255];
+		size_t length;
+		CHECK(ax25_encode(&frame, bytes, sizeof(bytes), &length) == AX25_OK);
+		radio.assign(bytes, bytes + length);
+		return true;
+	}, [] {}};
+	Wa8dedHost host{stream, link, [](const ax25_address &address) { return activeLink->configure(address); }};
+	Fixture() { activeLink = &link; radio.clear(); }
+	void feed(std::initializer_list<uint8_t> bytes) {
+		stream.in.insert(stream.in.end(), bytes);
+		host.poll(100);
+	}
+	void cmd(uint8_t channel, const char *line) {
+		const std::string text(line);
+		stream.in.insert(stream.in.end(), {channel, 1, uint8_t(text.size() - 1)});
+		stream.in.insert(stream.in.end(), text.begin(), text.end());
+		host.poll(100);
+	}
+	void reply(std::initializer_list<uint8_t> expected) {
+		CHECK(stream.out == std::vector<uint8_t>(expected));
+		stream.out.clear();
+	}
+	void reply(uint8_t channel, uint8_t code, const char *text) {
+		const std::string body(text);
+		std::vector<uint8_t> expected{channel, code};
+		expected.insert(expected.end(), body.begin(), body.end());
+		expected.push_back(0);
+		CHECK(stream.out == expected);
+		stream.out.clear();
+	}
+	void enter() {
+		feed({27, 'J', 'H', 'O', 'S', 'T', '1', 13});
+		reply({'*'});
+	}
+	void incoming(ax25_frame_type type, bool command, const uint8_t *info = nullptr, size_t length = 0) {
+		ax25_frame frame{};
+		frame.address_count = 2;
+		frame.addresses[0] = local;
+		frame.addresses[1] = peer;
+		frame.addresses[0].address_flag = command;
+		frame.addresses[1].address_flag = !command;
+		frame.control.type = type;
+		frame.control.poll_final = true;
+		if (type == AX25_I) {
+			frame.pid[0] = 0xf0;
+			frame.pid_length = 1;
+			frame.information = info;
+			frame.information_length = length;
+		}
+		link.receive(frame, 100);
+		host.observeLink();
+	}
+};
+}
+
+TEST(wa8ded_boot, "UNIT-WA8DED-001", "Fragmented startup and WA8DED status, normal polling and terminal exit") {
+	Fixture f;
+	f.feed({27, 'E', '1', 13, 24, 27});
+	f.reply({'*', '*', '*', '*'});
+	f.feed({'J','H','O'});
+	f.reply({});
+	f.feed({'S','T','1',13, 0,1,0});
+	f.reply({});
+	f.feed({'G'});
+	f.reply({0, 0});
+	f.cmd(255, "G");
+	f.reply(255, 2, "INVALID CHANNEL");
+	f.cmd(0, "L");
+	f.reply(0, 1, "0 0");
+	f.cmd(1, "L");
+	f.reply(1, 1, "0 0 0 0 0 0");
+	f.cmd(1, "C");
+	f.reply(1, 1, "CHANNEL NOT CONNECTED");
+	f.cmd(0, "JHOST0");
+	f.reply({0, 0});
+	f.feed({27});
+	f.reply({'*'});
+}
+
+TEST(wa8ded_link, "UNIT-WA8DED-002", "Host control uses the existing link and status events wait for a suitable poll") {
+	Fixture f;
+	f.enter();
+	f.cmd(0, "I LOC-1");
+	f.reply({0, 0});
+	f.cmd(1, "I");
+	f.reply(1, 1, "LOC-1");
+	f.cmd(1, "C PEER-2");
+	f.reply({1, 0});
+	CHECK(radio[14] == 0x3f && f.link.state() == Ax25Link::State::Connecting);
+	f.link.txComplete(true, 100);
+	f.incoming(AX25_UA, false);
+	f.cmd(1, "G0");
+	f.reply({1, 0});
+	f.cmd(1, "L");
+	f.reply(1, 1, "1 0 0 0 0 4");
+	f.cmd(1, "G1");
+	f.reply(1, 3, "(1) CONNECTED to PEER-2");
+	f.cmd(1, "D");
+	f.reply({1, 0});
+	CHECK(radio[14] == 0x53);
+	f.link.txComplete(true, 100);
+	f.incoming(AX25_UA, false);
+	f.cmd(1, "G");
+	f.reply(1, 3, "(1) DISCONNECTED fm PEER-2");
+	f.cmd(1, "G");
+	f.reply({1, 0});
+}
+
+TEST(wa8ded_data, "UNIT-WA8DED-003", "Binary data remain opaque and one write requires capacity for its whole reply") {
+	Fixture f;
+	f.enter();
+	CHECK(f.link.configure(local));
+	f.incoming(AX25_SABM, true);
+	const uint8_t data[] = {0, 0x1b, 0xc0, 0xff};
+	f.incoming(AX25_I, true, data, sizeof(data));
+	f.stream.room = 1;
+	f.cmd(1, "G0");
+	f.reply({});
+	CHECK(f.link.hasRxData());
+	f.stream.room = 1024;
+	f.host.poll(100);
+	f.reply({1, 7, 3, 0, 0x1b, 0xc0, 0xff});
+	f.cmd(1, "G1");
+	f.reply(1, 3, "(1) CONNECTED to PEER-2");
+	f.feed({1, 0, 3, 0, 0x1b, 0xc0, 0xff});
+	f.reply({1, 0});
+	CHECK(radio.size() == 22 && radio[15] == 0xf0);
+	CHECK(radio[16] == 0 && radio[17] == 0x1b && radio[18] == 0xc0 && radio[19] == 0xff);
+	f.cmd(0, "@B");
+	f.reply(0, 1, "0");
+	f.feed({1, 0, 0, 'X'});
+	f.reply(1, 2, "TNC BUSY - LINE IGNORED");
+}
+
+TEST(wa8ded_counts, "UNIT-WA8DED-004", "The full WA8DED count is consumed before rejecting overlength data") {
+	Fixture f;
+	f.enter();
+	CHECK(f.link.configure(local));
+	f.incoming(AX25_SABM, true);
+	f.feed({1, 0, 255});
+	for (int i = 0; i < 255; ++i) f.feed({0});
+	f.reply({});
+	f.feed({0});
+	f.reply(1, 2, "FRAME TOO LONG");
+	f.cmd(1, "G1");
+	f.reply(1, 3, "(1) CONNECTED to PEER-2");
+}

@@ -391,6 +391,8 @@ a UART text console.
 
 | Command | Effect |
 |---|---|
+| `get ax25.uart` | Shows `kiss` or `wa8ded` in builds with `CONFIG_ZEPHCORE_WA8DED`. |
+| `set ax25.uart kiss\|wa8ded` | Selects the Heltec BLE profile's UART protocol at an idle AX.25 boundary. KISS is the default at boot. |
 | `get ax25.link` | Shows transparent KISS mode or the firmware link state, pending TX, completed attempts, remaining T1 in milliseconds and last result. |
 | `set ax25.local CALL[-SSID]` | Gives the firmware AX.25 ownership with this local address. The link must be down and the AX.25 TX queue idle. |
 | `set ax25.local off` | Restores transparent KISS under the same idle conditions. KISS is also the default at boot. |

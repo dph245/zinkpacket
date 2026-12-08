@@ -25,6 +25,7 @@ public:
 	size_t write(uint8_t c) override { return write(&c, 1); }
 	size_t write(const uint8_t *buffer, size_t size) override;
 	int availableForWrite() override;
+	bool txIdle() { return availableForWrite() == TX_BUF_SIZE; }
 
 	int available() override;
 	int read() override;

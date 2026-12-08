@@ -128,8 +128,7 @@ bool Ax25Link::queuePoll()
 
 bool Ax25Link::sendData(const uint8_t *data, size_t length)
 {
-	if (current != State::Up || waitingForTx() || pollOutstanding || txLength ||
-	    !length || length > MaxInfo) return false;
+	if (!canSendData() || !length || length > MaxInfo) return false;
 	memcpy(txData, data, length);
 	txLength = length;
 	recoveryCount = 0;

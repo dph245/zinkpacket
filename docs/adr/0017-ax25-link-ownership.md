@@ -14,6 +14,11 @@ to the firmware when its link is down and the shared Dispatcher has
 neither queued nor active AX.25 TX. At that boundary the Dispatcher
 switches both ingress delivery and permission for raw host AX.25 TX.
 
+The Heltec BLE profile uses that boundary to select the UART parser.
+Selecting WA8DED reserves AX.25 for the firmware even during terminal
+initialization. `JHOST0` changes the UART framing within WA8DED. The
+Companion CLI changes ownership back to transparent KISS.
+
 Keep the link state machine on the mesh thread. Its one outstanding
 command uses the existing Dispatcher packet pool and queue. A
 packet-specific callback carries the radio's successful completion or

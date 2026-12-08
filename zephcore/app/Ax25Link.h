@@ -34,6 +34,11 @@ public:
 	uint32_t nextWake(uint32_t now) const;
 	static constexpr uint32_t NoWake = UINT32_MAX;
 	bool dataPending() const { return txLength != 0; }
+	bool canSendData() const {
+		return current == State::Up && !waitingForTx() && !pollOutstanding && !dataPending();
+	}
+	bool hasRxData() const { return rxAvailable; }
+	unsigned dataRetries() const { return recoveryCount; }
 	bool peerIsBusy() const { return peerBusy; }
 	unsigned txSequence() const { return vs; }
 	unsigned txAcknowledged() const { return va; }
