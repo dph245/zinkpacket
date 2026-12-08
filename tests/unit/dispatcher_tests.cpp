@@ -114,6 +114,76 @@ TEST(dispatch_rx_ownership, "UNIT-DISPATCH-010", "Manual hold and delayed retran
     CHECK(f.dispatcher.wakes.back() == 200 && f.pool.peekNextOutboundPriority(300) == 3);
     f.clock.now = 300; f.dispatcher.loop(); f.complete(); CHECK(f.pool.getFreeCount() == 32);
 }
+namespace {
+const uint8_t ax25Ui[] = {
+    0xb4, 0xa0, 0xa4, 0xb0, 0x40, 0x40, 0xe0, 0xb4, 0xa0, 0xa8, 0x8a, 0xa6, 0xa8, 0x61,
+    0x03, 0xf0, 0x5a, 0x50, 0x52, 0x45, 0x46, 0x30, 0x37, 0x20, 0x41, 0x30, 0x31, 0xb1, 0xae,
+};
+}
+
+TEST(dispatch_shared_tx, "UNIT-DISPATCH-AX25-002", "MeshCore and AX.25 share ordering, airtime and band pacing") {
+    Fixture f;
+    f.dispatcher.srd_band = true;
+    f.dispatcher.window = 10000;
+    f.begin(10);
+    f.dispatcher.sendPacket(f.packet(PAYLOAD_TYPE_RAW_CUSTOM, ROUTE_TYPE_DIRECT), 0);
+    CHECK(f.dispatcher.queueAx25Ui(ax25Ui, sizeof(ax25Ui)));
+    f.dispatcher.sendPacket(f.packet(PAYLOAD_TYPE_CONTROL, ROUTE_TYPE_DIRECT), 0);
+    f.dispatcher.loop();
+    CHECK(f.radio.sent == std::vector<std::vector<uint8_t>>({{0x3e, 0, 0xaa}}));
+    f.clock.now = 200;
+    f.complete();
+    f.dispatcher.loop();
+    CHECK(f.dispatcher.getTotalAirTime() == 100 && f.dispatcher.getRemainingTxBudget() == 900);
+    f.clock.now = 1221;
+    f.dispatcher.loop();
+    CHECK(f.radio.attempts == 1);  // 101 ms rounded airtime means 1022 ms of silence.
+    f.clock.now = 1222;
+    f.dispatcher.loop();
+    CHECK(f.radio.attempts == 2 && f.radio.sent.back() == std::vector<uint8_t>(ax25Ui, ax25Ui + sizeof(ax25Ui)));
+    f.clock.now = 1322;
+    f.complete();
+    f.dispatcher.loop();
+    CHECK(f.dispatcher.getTotalAirTime() == 200 && f.dispatcher.getRemainingTxBudget() == 900);
+    CHECK(f.dispatcher.getNumSentAx25() == 1 && f.dispatcher.getNumSentDirect() == 1);
+    f.clock.now = 2343;
+    f.dispatcher.loop();
+    CHECK(f.radio.attempts == 2);  // MeshCore admin packets obey the same pacing.
+    f.clock.now = 2344;
+    f.dispatcher.loop();
+    CHECK(f.radio.attempts == 3 && f.radio.no_lbt == 0);
+    f.complete();
+    f.dispatcher.loop();
+    CHECK(f.dispatcher.getTotalAirTime() == 300 && f.pool.getFreeCount() == 32);
+}
+
+TEST(dispatch_ax25_cad, "UNIT-DISPATCH-AX25-003", "AX.25 retries CAD, charges uncertain TX, and rejects a retune") {
+    Fixture f;
+    f.begin();
+    CHECK(!f.dispatcher.queueAx25Ui(ax25Ui, sizeof(ax25Ui)));
+    f.dispatcher.srd_band = true;
+    CHECK(f.dispatcher.queueAx25Ui(ax25Ui, sizeof(ax25Ui)));
+    f.dispatcher.srd_band = false;
+    f.dispatcher.loop();
+    CHECK(f.radio.attempts == 0 && f.pool.getFreeCount() == 32);
+
+    f.dispatcher.srd_band = true;
+    f.dispatcher.ceiling = 1;
+    f.radio.accept = false;
+    CHECK(f.dispatcher.queueAx25Ui(ax25Ui, sizeof(ax25Ui)));
+    f.dispatcher.loop();
+    f.clock.now = 200;
+    f.dispatcher.loop();
+    CHECK(f.radio.attempts == 2 && f.radio.no_lbt == 0 && f.dispatcher.getTotalAirTime() == 0);
+    f.radio.accept = true;
+    f.clock.now = 300;
+    f.dispatcher.loop();
+    f.radio.active = false;
+    f.clock.now = 601;
+    f.dispatcher.loop();
+    CHECK(f.dispatcher.getTotalAirTime() == 100 && f.dispatcher.getNumSentAx25() == 0);
+    CHECK(f.pool.getFreeCount() == 32 && f.radio.finished == 1);
+}
 TEST(dispatch_ax25_rx, "UNIT-DISPATCH-AX25-001", "AX.25 RX and bad FCS stay outside the MeshCore path") {
     Fixture f; f.begin();
     consoleLog.clear();

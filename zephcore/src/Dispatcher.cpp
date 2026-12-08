@@ -18,6 +18,11 @@ LOG_MODULE_REGISTER(zephcore_dispatcher, CONFIG_ZEPHCORE_LORA_LOG_LEVEL);
 
 namespace mesh {
 
+// ZEPHCORE: pace a supported SRD channel to 9%. In a rolling hour, the
+// unpaced tail can add at most one frame, limited to the remaining 1%.
+static constexpr uint32_t SRD_PACING_PERCENT = 9;
+static constexpr uint32_t SRD_MAX_FRAME_MS = 36000;
+
 #define MIN_TX_BUDGET_AIRTIME_DIV  2      // require at least 1/N of estimated airtime as budget before TX
 
 // ZEPHCORE: no MAX_RX_DELAY_MILLIS (no score-based RX delay: the adaptive
@@ -143,6 +148,7 @@ uint32_t Dispatcher::getRxStuckDuration() const {
 }
 
 bool Dispatcher::isAdminPacket(const Packet* pkt) {
+  if (pkt->_zc_ax25_tx) return false;  // ZEPHCORE: AX.25 never uses the admin exemption
   uint8_t t = pkt->getPayloadType();
   return t == PAYLOAD_TYPE_REQ || t == PAYLOAD_TYPE_RESPONSE ||
          t == PAYLOAD_TYPE_ANON_REQ || t == PAYLOAD_TYPE_CONTROL;
@@ -158,26 +164,17 @@ void Dispatcher::loop() {
     // finished transmit is already latched and collected below.
     bool tx_active = _radio->isTxActive();
     if (_radio->isSendComplete()) {
-      // ZEPHCORE: charge the COMPUTED airtime, not the wall-clock send time,
-      // which includes blocking LBT and event latency (up to 8x in the field).
-      uint32_t t = _radio->getEstAirtimeFor(outbound->getRawLength());
-      MESH_DEBUG_PRINTLN("TX complete: air=%ums wall=%ums", t, (uint32_t)_ms->getMillis() - outbound_start);
-      total_air_time += t;
-
-      updateTxBudget();
-
-      if (t >= tx_budget_ms) {
-        tx_budget_ms = 0;
-      } else {
-        tx_budget_ms -= t;
-      }
-
+      accountTx();  // ZEPHCORE: the same accounting for both protocols
       _radio->onSendFinished();
-      logTx(outbound, 2 + outbound->getPathByteLen() + outbound->payload_len);
-      if (outbound->isRouteFlood()) {
-        n_sent_flood++;
+      if (outbound->_zc_ax25_tx) {
+        n_sent_ax25++;
       } else {
-        n_sent_direct++;
+        logTx(outbound, 2 + outbound->getPathByteLen() + outbound->payload_len);
+        if (outbound->isRouteFlood()) {
+          n_sent_flood++;
+        } else {
+          n_sent_direct++;
+        }
       }
       releasePacket(outbound);  // return to pool
       outbound = NULL;
@@ -185,7 +182,12 @@ void Dispatcher::loop() {
       MESH_DEBUG_PRINTLN("%s Dispatcher::loop(): WARNING: outbound packed send timed out!", getLogDateTime());
 
       _radio->onSendFinished();
-      logTxFail(outbound, 2 + outbound->getPathByteLen() + outbound->payload_len);
+      // ZEPHCORE: a start accepted for this band may have gone on air even
+      // when TX_DONE was lost. Keep the reservation and the pacing interval.
+      if (outbound_in_srd_band) accountTx();
+      if (!outbound->_zc_ax25_tx) {
+        logTxFail(outbound, 2 + outbound->getPathByteLen() + outbound->payload_len);
+      }
 
       releasePacket(outbound);  // return to pool
       outbound = NULL;
@@ -197,6 +199,22 @@ void Dispatcher::loop() {
   // ZEPHCORE: no inbound (delayed) queue.
   checkRecv();
   checkSend();
+}
+
+// ZEPHCORE: use the modem estimate recorded at the accepted start, even if
+// the radio was reconfigured before completion.
+void Dispatcher::accountTx() {
+  total_air_time += outbound_airtime;
+  updateTxBudget();
+  tx_budget_ms -= outbound_airtime < tx_budget_ms ? outbound_airtime : tx_budget_ms;
+  if (outbound_in_srd_band) {
+    // The existing modem estimate truncates fractional milliseconds.
+    const uint32_t rounded_airtime = outbound_airtime + 1;
+    const uint32_t silent_ms = (rounded_airtime * (100 - SRD_PACING_PERCENT)
+                                + SRD_PACING_PERCENT - 1) / SRD_PACING_PERCENT;
+    srd_tx_resume = futureMillis(silent_ms);
+    srd_tx_hold = true;
+  }
 }
 
 // ZEPHCORE: deadline-driven maintenance. The event loop calls
@@ -445,7 +463,7 @@ void Dispatcher::onLbtRefused(uint32_t now, int len, uint32_t rx_seq) {
       lbt_next_warn = now + getCADFailMaxDuration();
     }
   }
-  logTxFail(outbound, outbound->getRawLength());
+  if (!outbound->_zc_ax25_tx) logTxFail(outbound, outbound->getRawLength());
   // Due now: next_tx_time holds it, and checkSend() must keep seeing a due
   // packet to notice the reception end that reschedules the retry. Front of the
   // queue: it keeps its place ahead of equal-priority packets.
@@ -498,6 +516,7 @@ void Dispatcher::stampQueued(Packet* pkt, uint32_t delay_ms) {
 // startSendRaw(). Nothing at all unless CONFIG_ZEPHCORE_LBT_LOGGING.
 void Dispatcher::noteTxAttempt(const Packet* pkt, const char* outcome, uint32_t retry_ms) {
 #ifdef CONFIG_ZEPHCORE_LBT_LOGGING
+  if (pkt && pkt->_zc_ax25_tx) return;  // LBT packet log describes MeshCore headers.
   char buf[96];
   if (outcome == NULL) {
     if (_radio->formatLastTxAttempt(buf, sizeof(buf)) <= 0) {
@@ -517,6 +536,7 @@ void Dispatcher::checkSend() {
   // ZEPHCORE: a hold ends when its time is reached, on any pass, so the stamp
   // never ages into the wrong half of the 32-bit clock (LLD 02 §22).
   if (tx_hold && (int32_t)(next_tx_time - now) <= 0) tx_hold = false;
+  if (srd_tx_hold && (int32_t)(srd_tx_resume - now) <= 0) srd_tx_hold = false;
 
   if (_mgr->getOutboundCount(now) == 0) {
     cad_busy_start = 0;
@@ -527,6 +547,14 @@ void Dispatcher::checkSend() {
       lbt_refusals = 0;
       wait_rx_end = false;
     }
+    return;
+  }
+
+  // ZEPHCORE: both protocols, including MeshCore admin traffic, obey the SRD
+  // pacing interval. Keep it across a temporary retune away from the band.
+  const bool in_srd_band = isSrdTxBand();
+  if (in_srd_band && srd_tx_hold) {
+    notifyTxQueued(srd_tx_resume - now);
     return;
   }
 
@@ -610,13 +638,15 @@ void Dispatcher::checkSend() {
     int len = 0;
     uint8_t raw[MAX_TRANS_UNIT];
 
-    raw[len++] = outbound->header;
-    if (outbound->hasTransportCodes()) {
-      memcpy(&raw[len], &outbound->transport_codes[0], 2); len += 2;
-      memcpy(&raw[len], &outbound->transport_codes[1], 2); len += 2;
+    if (!outbound->_zc_ax25_tx) {
+      raw[len++] = outbound->header;
+      if (outbound->hasTransportCodes()) {
+        memcpy(&raw[len], &outbound->transport_codes[0], 2); len += 2;
+        memcpy(&raw[len], &outbound->transport_codes[1], 2); len += 2;
+      }
+      raw[len++] = outbound->path_len;
+      len += Packet::writePath(&raw[len], outbound->path, outbound->path_len);
     }
-    raw[len++] = outbound->path_len;
-    len += Packet::writePath(&raw[len], outbound->path, outbound->path_len);
 
     if (len + outbound->payload_len > MAX_TRANS_UNIT) {
       MESH_DEBUG_PRINTLN("%s Dispatcher::checkSend(): FATAL: Invalid packet queued... too long, len=%d", getLogDateTime(), len + outbound->payload_len);
@@ -624,8 +654,18 @@ void Dispatcher::checkSend() {
       outbound = NULL;
     } else {
       memcpy(&raw[len], outbound->payload, outbound->payload_len); len += outbound->payload_len;
+      const uint32_t airtime = _radio->getEstAirtimeFor(len);
+      // ZEPHCORE: validate again at transmission time in case of a retune.
+      if ((outbound->_zc_ax25_tx && !in_srd_band) ||
+          (in_srd_band && (airtime == 0 || airtime >= SRD_MAX_FRAME_MS))) {
+        if (outbound->_zc_ax25_tx) printk("AX25 TX dropped: channel or airtime outside SRD profile\n");
+        _mgr->free(outbound);
+        outbound = NULL;
+        notifyTxQueued(0);
+        return;
+      }
 
-      uint32_t max_airtime = _radio->getEstAirtimeFor(len)*3/2;
+      uint32_t max_airtime = airtime * 3 / 2;
       if (max_airtime < 300) max_airtime = 300;  // ZEPHCORE: IRQ/work-queue latency must not clip short packets
       outbound_start = now;
 
@@ -646,13 +686,15 @@ void Dispatcher::checkSend() {
       // ZEPHCORE: cad.ceiling. Deferred that long since its first refusal: send
       // without LBT CAD; a reception in progress still holds it (LLD 02 §27).
       uint32_t ceiling = getLbtCeilingMs();
-      bool forced = ceiling != 0 && outbound->_zc_lbt_since != 0 &&
+      bool forced = !outbound->_zc_ax25_tx && ceiling != 0 && outbound->_zc_lbt_since != 0 &&
                     now - outbound->_zc_lbt_since >= ceiling;
       bool success = forced ? _radio->startSendRawNoLbt(raw, len) : _radio->startSendRaw(raw, len);
       if (!success) {
         onLbtRefused(now, len, rx_seq);  // ZEPHCORE: re-queue (upstream drops the packet)
         return;
       }
+      outbound_airtime = airtime;
+      outbound_in_srd_band = in_srd_band;
       noteTxAttempt(outbound, forced ? "ceiling" : NULL, 0);
       outbound_expiry = futureMillis(max_airtime);
       cad_busy_start = 0;  // ZEPHCORE: a transmit got out
@@ -700,6 +742,25 @@ void Dispatcher::sendPacket(Packet* packet, uint8_t priority, uint32_t delay_mil
     // advert); the drain event is what sends the packet then.
     notifyTxQueued(delay_millis);
   }
+}
+
+// ZEPHCORE: queue the already encoded frame without a MeshCore header.
+bool Dispatcher::queueAx25Ui(const uint8_t* frame, size_t length) {
+  ax25_frame decoded;
+  if (!isSrdTxBand() || length > MAX_PACKET_PAYLOAD ||
+      ax25_decode(frame, length, &decoded) != AX25_OK || decoded.control.type != AX25_UI) {
+    return false;
+  }
+  const uint32_t airtime = _radio->getEstAirtimeFor(length);
+  if (airtime == 0 || airtime >= SRD_MAX_FRAME_MS) return false;
+  Packet* packet = obtainNewPacket();
+  if (!packet) return false;
+  packet->_zc_ax25_tx = true;
+  packet->header = 0;
+  packet->payload_len = length;
+  memcpy(packet->payload, frame, length);
+  sendPacket(packet, 0);  // Same priority as ordinary direct MeshCore sends.
+  return true;
 }
 
 // Utility function -- handles the case where millis() wraps around back to zero

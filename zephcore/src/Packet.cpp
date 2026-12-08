@@ -45,6 +45,7 @@ uint8_t Packet::copyPath(uint8_t* dest, const uint8_t* src, size_t src_len, uint
 }
 
 int Packet::getRawLength() const {
+  if (_zc_ax25_tx) return payload_len;  // ZEPHCORE: already encoded with its FCS
   return 2 + getPathByteLen() + payload_len + (hasTransportCodes() ? 4 : 0);
 }
 
