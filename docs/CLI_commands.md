@@ -383,6 +383,22 @@ On the Heltec V3, use the [UART/BLE Companion build](ZINKPACKET_SPRINT_3.md)
 at 115200 baud, 8N1. AX.25 TX accepts LoRa channels whose nominal bandwidth
 fits entirely within 869.4–869.65 MHz.
 
+## Companion AX.25 Link
+
+These commands are available locally over the Companion app's CLI on
+builds with `CONFIG_ZEPHCORE_AX25_LINK`, and over UART on profiles with
+a UART text console.
+
+| Command | Effect |
+|---|---|
+| `get ax25.link` | Shows transparent KISS mode or the firmware link state, pending TX, completed attempts, remaining T1 in milliseconds and last result. |
+| `set ax25.local CALL[-SSID]` | Gives the firmware AX.25 ownership with this local address. The link must be down and the AX.25 TX queue idle. |
+| `set ax25.local off` | Restores transparent KISS under the same idle conditions. KISS is also the default at boot. |
+| `ax25 connect CALL[-SSID]` | Queues SABM for the specified direct peer while the firmware link is down. |
+| `ax25 disconnect` | Queues DISC for the current connected peer. |
+
+These settings and the link state are volatile. See [Sprint 8](ZINKPACKET_SPRINT_8.md) for timer and ownership details.
+
 ## Companion Extras (ZInkCore only)
 
 Companion builds only. Local only: they run from USB and the app's CLI, and a remote contact gets `Unknown command` even with remote CLI permission. Every `set` here is persisted.

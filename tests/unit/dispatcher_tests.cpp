@@ -219,6 +219,45 @@ TEST(dispatch_ax25_rx, "UNIT-DISPATCH-AX25-001", "AX.25 RX and bad FCS stay outs
     CHECK(consoleLog == "AX25 RX src=ZPTEST-0 dst=ZPRX-0 via=0 len=29 info_len=11 rssi_dbm=-90 "
                         "snr_q4=-9 fcs=ok crc=aeb1\nAX25 DROP fcs=bad len=29 crc=afb1\n");
 }
+TEST(dispatch_ax25_link, "UNIT-DISPATCH-AX25-004", "Exclusive ingress and only tracked TX_DONE produces a successful verdict") {
+	Fixture f;
+	f.dispatcher.srd_band = true;
+	f.begin();
+	static unsigned kissRx, linkRx;
+	static std::vector<std::pair<bool, uint32_t>> sent;
+	kissRx = linkRx = 0;
+	sent.clear();
+	f.dispatcher.setAx25RxCallback([](const uint8_t*, size_t) { ++kissRx; });
+	f.dispatcher.setAx25LinkRx([](const ax25_frame&) { ++linkRx; });
+	const auto done = +[](bool success, uint32_t now) { sent.emplace_back(success, now); };
+	CHECK(!f.dispatcher.queueAx25(ax25Ui, sizeof(ax25Ui)));
+	CHECK(f.dispatcher.queueAx25Link(ax25Ui, sizeof(ax25Ui), done));
+	CHECK(!f.dispatcher.ax25TxIdle());
+	CHECK(!f.dispatcher.queueAx25Link(ax25Ui, sizeof(ax25Ui), done));
+	f.radio.accept = false;
+	f.radio.incoming.emplace_back(ax25Ui, ax25Ui + sizeof(ax25Ui));
+	f.dispatcher.loop();
+	CHECK(sent.empty() && linkRx == 1 && kissRx == 0);
+	f.clock.now = 200;
+	f.radio.accept = true;
+	f.dispatcher.loop();
+	CHECK(sent.empty() && !f.dispatcher.ax25TxIdle());
+	f.clock.now = 220;
+	f.complete();
+	CHECK(sent.size() == 1 && sent[0].first && sent[0].second == 220);
+	CHECK(f.dispatcher.ax25TxIdle());
+	CHECK(f.dispatcher.queueAx25Link(ax25Ui, sizeof(ax25Ui), done));
+	f.dispatcher.cancelAx25LinkTx();
+	CHECK(f.dispatcher.ax25TxIdle() && f.pool.getFreeCount() == 32 && sent.size() == 1);
+	CHECK(f.dispatcher.queueAx25Link(ax25Ui, sizeof(ax25Ui), done));
+	f.dispatcher.srd_band = false;
+	f.dispatcher.loop();
+	CHECK(sent.size() == 2 && !sent.back().first && f.dispatcher.ax25TxIdle());
+	f.dispatcher.setAx25LinkRx(nullptr);
+	f.radio.incoming.emplace_back(ax25Ui, ax25Ui + sizeof(ax25Ui));
+	f.dispatcher.loop();
+	CHECK(linkRx == 1 && kissRx == 1);
+}
 TEST(dispatch_maintenance, "UNIT-DISPATCH-011", "Maintenance never consumes TX completion and reports CAD changes") {
     Fixture f; f.begin(); f.dispatcher.sendPacket(f.packet(), 0); f.dispatcher.loop();
     f.radio.completion = true; auto queries = f.radio.completion_queries;

@@ -995,7 +995,9 @@ void CompanionMesh::onCLICommandRecv(const ContactInfo &contact, mesh::Packet *p
 {
 	markConnectionActive(contact);  // in case this is from a server, and we have a connection
 	if (contact.isRemoteCLIAllowed()) {
-		if (!handleCommand(text, sender_timestamp, reply)) {
+		// Zero is the local CLI sentinel, even if a remote clock supplies zero.
+		const uint32_t remote_timestamp = sender_timestamp ? sender_timestamp : 1;
+		if (!handleCommand(text, remote_timestamp, reply)) {
 			strcat(reply, "Unknown command");  // reply may have cmd prefix from 'text'
 		}
 	} else {

@@ -5,6 +5,7 @@
 #include <mesh/Packet.h>
 #include <mesh/Utils.h>
 #include <mesh/Maintenance.h>  // ZEPHCORE: deadline-driven maintenance
+#include <zephpacket/ax25.h>    // ZEPHCORE: decoded AX.25 link ingress
 #include <string.h>
 
 namespace mesh {
@@ -248,6 +249,12 @@ class Dispatcher {
   wake_callback_t _wake_cb;
   void* _wake_user_data;
   void (*ax25_rx_callback)(const uint8_t*, size_t) = nullptr;
+  // ZEPHCORE: on-device AX.25 link ownership and its one outstanding command.
+  void (*ax25_link_rx)(const ax25_frame&) = nullptr;
+  Packet* ax25_link_tx = nullptr;
+  void (*ax25_link_done)(bool, uint32_t) = nullptr;
+  bool queueAx25Frame(const uint8_t* frame, size_t length, void (*done)(bool, uint32_t));
+  void finishAx25LinkTx(Packet* packet, bool sent);
 
   void processRecvPacket(Packet* pkt);
   void updateTxBudget();
@@ -329,6 +336,11 @@ public:
   bool queueAx25(const uint8_t* frame, size_t length);
   // Called on the mesh thread with a validated frame, without the AX.25 FCS.
   void setAx25RxCallback(void (*callback)(const uint8_t*, size_t)) { ax25_rx_callback = callback; }
+  // ZEPHCORE: change AX.25 owner only when no AX.25 transmit is queued or in flight.
+  bool ax25TxIdle() const;
+  void setAx25LinkRx(void (*callback)(const ax25_frame&)) { ax25_link_rx = callback; }
+  bool queueAx25Link(const uint8_t* frame, size_t length, void (*done)(bool, uint32_t) = nullptr);
+  void cancelAx25LinkTx();
 
   uint32_t getTotalAirTime() const { return total_air_time; }
   uint32_t getReceiveAirTime() const {return rx_air_time; }

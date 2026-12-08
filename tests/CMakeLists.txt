@@ -49,6 +49,8 @@ add_executable(zephcore_unit
   unit/gps_guard_tests.cpp
   unit/gnss_utc_tests.cpp
   unit/kiss_modem_tests.cpp
+  unit/ax25_link_tests.cpp
+  ${PRODUCTION}/app/Ax25Link.cpp
   unit/chat_contacts_tests.cpp
   unit/env_sensor_tests.cpp
   unit/eink_status_tests.cpp
