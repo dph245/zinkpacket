@@ -4,6 +4,7 @@
 #include <mesh/Identity.h>
 #include <mesh/Packet.h>
 #include <mesh/Utils.h>
+#include <mesh/TxBand.h>      // ZEPHCORE: optional regional transmit policy
 #include <mesh/Maintenance.h>  // ZEPHCORE: deadline-driven maintenance
 #include <zephpacket/ax25.h>    // ZEPHCORE: decoded AX.25 link ingress
 #include <string.h>
@@ -90,6 +91,7 @@ public:
   virtual float getLastSNR() const { return 0; }
   virtual uint32_t getActiveFrequencyHz() const { return 0; }
   virtual uint16_t getActiveBandwidthKHzX10() const { return 0; }
+  virtual uint32_t getActiveBandwidthHz() const { return 0; }  // ZEPHCORE: actual modem bandwidth
 
   // ZEPHCORE: radio extensions used by the Dispatcher and the roles.
 
@@ -216,10 +218,11 @@ typedef uint32_t  DispatcherAction;
 class Dispatcher {
   Packet* outbound;  // current outbound packet
   uint32_t outbound_expiry, outbound_start, total_air_time, rx_air_time;
-  // ZEPHCORE: freeze the modem estimate at TX start and pace the SRD band
+  // ZEPHCORE: freeze the modem estimate at TX start and pace the configured band
   // from TX settlement. MeshCore and AX.25 use the same per-radio state.
-  uint32_t outbound_airtime = 0, srd_tx_resume = 0, n_sent_ax25 = 0;
-  bool outbound_in_srd_band = false, srd_tx_hold = false;
+  uint32_t outbound_airtime = 0, regional_tx_resume = 0, n_sent_ax25 = 0;
+  uint16_t outbound_duty_permille = 0;
+  bool regional_tx_hold = false;
   uint32_t next_tx_time;
   uint32_t cad_busy_start;
   uint32_t radio_nonrx_start;
@@ -227,7 +230,7 @@ class Dispatcher {
   uint32_t n_sent_flood, n_sent_direct;
   uint32_t n_recv_flood, n_recv_direct;
   uint32_t tx_budget_ms;
-  uint8_t tx_budget_frac;  // ZEPHCORE: refill remainder, hundredths of a ms
+  uint16_t tx_budget_frac;  // ZEPHCORE: refill remainder, thousandths of a ms
   uint32_t last_budget_update;
   uint32_t duty_cycle_window_ms;
 
@@ -258,6 +261,10 @@ class Dispatcher {
 
   void processRecvPacket(Packet* pkt);
   void updateTxBudget();
+  // ZEPHCORE: shared regional TX admission and airtime refill.
+  uint16_t effectiveDutyPermille() const;
+  bool txFrameAllowed(uint32_t airtime) const;
+  void waitForTxBudget(uint32_t needed_ms);
 
 protected:
   Radio* _radio;
@@ -284,10 +291,10 @@ protected:
   virtual uint32_t getDutyCycleWindowMs() const { return 3600000; }
 
   // ZEPHCORE: duty cycle as a percentage (upstream: getAirtimeBudgetFactor);
-  // admin packets are exempt from the budget gate.
+  // admin packets are exempt from the legacy budget gate.
   virtual uint8_t getDutyCyclePercent() const;
-  // True if the current occupied channel fits the 869.4–869.65 MHz SRD band.
-  virtual bool isSrdTxBand() const { return false; }
+  // ZEPHCORE: optional operator-defined limits for the whole radio.
+  virtual TxBand getTxBand() const { return {}; }
   static bool isAdminPacket(const Packet* pkt);
   // How long the driver's LBT may refuse every transmit before we conclude the
   // detector is too sensitive and relax it one step (see checkSend()).

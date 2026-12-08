@@ -903,7 +903,15 @@ bool CommonCLI::handleGpsCmd(uint32_t sender_timestamp, const char* command, cha
 bool CommonCLI::handleRadioCmd(uint32_t sender_timestamp, const char* command, char* reply) {
 	if (memcmp(command, "get ", 4) == 0) {
 		const char* config = &command[4];
-		if (memcmp(config, "dutycycle", 9) == 0) {
+		if (sender_timestamp == 0 && strcmp(config, "radio.txband") == 0) {
+			const auto &band = _prefs->tx_band;
+			if (band.valid()) {
+				snprintf(reply, CLI_REPLY_SIZE, "> %u %u %u", (unsigned)band.low_hz,
+					 (unsigned)band.high_hz, (unsigned)band.duty_permille);
+			} else {
+				strcpy(reply, band.enabled() ? "> invalid (TX blocked)" : "> off");
+			}
+		} else if (memcmp(config, "dutycycle", 9) == 0) {
 			float dc = 100.0f / (_prefs->airtime_factor + 1.0f);
 			int dc_int = (int)dc;
 			int dc_frac = (int)((dc - dc_int) * 10.0f + 0.5f);
@@ -961,7 +969,16 @@ bool CommonCLI::handleRadioCmd(uint32_t sender_timestamp, const char* command, c
 	}
 	if (memcmp(command, "set ", 4) == 0) {
 		const char* config = &command[4];
-		if (memcmp(config, "dutycycle ", 10) == 0) {
+		if (sender_timestamp == 0 && strncmp(config, "radio.txband ", 13) == 0) {
+			mesh::TxBand band{};
+			if (mesh::parseTxBand(config + 13, band)) {
+				_prefs->tx_band = band;
+				savePrefs();
+				strcpy(reply, "OK");
+			} else {
+				strcpy(reply, "Usage: set radio.txband LOW_HZ HIGH_HZ DUTY_PERMILLE | off");
+			}
+		} else if (memcmp(config, "dutycycle ", 10) == 0) {
 			/* Floor is 10%, not Arduino's 1%: airtime_factor is clamped to 0..9, so
 			 * a lower duty cycle would not survive a reload. */
 			float dc;

@@ -1602,14 +1602,6 @@ uint8_t CompanionMesh::getDutyCyclePercent() const
 	return zcDutyCyclePercent(prefs.airtime_factor);
 }
 
-bool CompanionMesh::isSrdTxBand() const
-{
-	const uint32_t center = _radio->getActiveFrequencyHz();
-	const uint32_t half_bw = 50U * _radio->getActiveBandwidthKHzX10();
-	return half_bw != 0 && center >= 869400000U + half_bw &&
-	       center + half_bw <= 869650000U;
-}
-
 uint8_t CompanionMesh::getExtraAckTransmitCount() const
 {
 	return prefs.multi_acks;

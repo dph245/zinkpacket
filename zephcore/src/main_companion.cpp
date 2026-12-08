@@ -1210,7 +1210,7 @@ static void ax25_uart_command(const char *command, char *reply)
 	} else if (companion_mesh.queueAx25(frame, length)) {
 		strcpy(reply, "OK - AX25 UI queued");
 	} else {
-		strcpy(reply, "Error: AX25 queue full or channel/airtime outside SRD profile");
+		strcpy(reply, "Error: AX25 queue full or outside configured TX limits");
 	}
 }
 

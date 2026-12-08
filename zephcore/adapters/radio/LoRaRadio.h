@@ -112,6 +112,7 @@ public:
 	 * clamps as the actual lora_config() path. */
 	uint32_t getActiveFrequencyHz() const override;
 	uint16_t getActiveBandwidthKHzX10() const override;
+	uint32_t getActiveBandwidthHz() const override;
 	uint8_t getActiveSpreadingFactor() const;
 	uint8_t getActiveCodingRate() const;
 	uint16_t getActivePreambleLength() const;

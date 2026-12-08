@@ -15,3 +15,9 @@
 - The ZInkPacket Heltec BLE profile can switch the USB-UART between
   transparent KISS and single-channel WA8DED. The Companion is available
   over BLE. [WA8DED commands and XPacket setup](../docs/ZINKPACKET_SPRINT_10.md)
+
+## Radio
+
+- `set radio.txband` configures one regional TX band and airtime limit per
+  radio for MeshCore and AX.25. AX.25 is available on radio presets supported
+  by the hardware. The optional TX band is off by default.

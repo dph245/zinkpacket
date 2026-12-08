@@ -55,6 +55,8 @@ TEST(fwd_cli_shared, "UNIT-FWDP-003", "Shared keys run where they arrive and ref
     CHECK(r.kind == CliRoute::ERROR && r.err == "Err - password is shared by both radios, no suffix");
     r = route("get radio.rxgain", false);  // a per-radio key that starts like another
     CHECK(r.kind == CliRoute::ERROR && r.err == "Err - radio.rxgain is per radio, use radio.rxgain.a or radio.rxgain.b");
+    CHECK(route("set radio.txband.b off", false).side == 1);
+    CHECK(route("get radio.txband", false).kind == CliRoute::ERROR);
     CHECK(route("clear stats", false).kind == CliRoute::BOTH);
     CHECK(route("clear stats", true).kind == CliRoute::BOTH);
     CHECK(route("", false).kind == CliRoute::LOCAL);
@@ -69,10 +71,13 @@ TEST(fwd_prefs_split, "UNIT-FWDP-004", "copySharedPrefs keeps the radio's own fi
     a.node_lat = 48.1; a.node_lon = 17.1;
     strcpy(b.node_name, "CZ side"); b.freq = 869.432f; b.sf = 7; b.bw = 62.5f; b.cr = 5;
     b.tx_power_dbm = 14; b.advert_interval = 0; b.path_hash_mode = 0; b.cad_offset = -2; b.cad_ceiling = 30;
+    a.tx_band = {900000000, 910000000, 1};
+    b.tx_band = {920000000, 930000000, 10};
     strcpy(b.password, "old");
     forwarder::copySharedPrefs(b, a);
     CHECK(strcmp(b.node_name, "CZ side") == 0 && b.freq == 869.432f && b.sf == 7);
     CHECK(b.tx_power_dbm == 14 && b.advert_interval == 0 && b.path_hash_mode == 0 && b.cad_offset == -2 && b.cad_ceiling == 30);
+    CHECK(b.tx_band.low_hz == 920000000 && b.tx_band.high_hz == 930000000 && b.tx_band.duty_permille == 10);
     CHECK(strcmp(b.password, "secret") == 0 && strcmp(b.owner_info, "OM3KFF") == 0);
     CHECK(b.loop_detect == 2 && b.flood_max == 9 && b.node_lat == 48.1 && b.node_lon == 17.1);
 }

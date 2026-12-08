@@ -123,7 +123,7 @@ const uint8_t ax25Ui[] = {
 
 TEST(dispatch_shared_tx, "UNIT-DISPATCH-AX25-002", "MeshCore and AX.25 share ordering, airtime and band pacing") {
     Fixture f;
-    f.dispatcher.srd_band = true;
+    f.dispatcher.tx_band = {902000000, 928000000, 90};
     f.dispatcher.window = 10000;
     f.begin(10);
     f.dispatcher.sendPacket(f.packet(PAYLOAD_TYPE_RAW_CUSTOM, ROUTE_TYPE_DIRECT), 0);
@@ -134,7 +134,7 @@ TEST(dispatch_shared_tx, "UNIT-DISPATCH-AX25-002", "MeshCore and AX.25 share ord
     f.clock.now = 200;
     f.complete();
     f.dispatcher.loop();
-    CHECK(f.dispatcher.getTotalAirTime() == 100 && f.dispatcher.getRemainingTxBudget() == 900);
+    CHECK(f.dispatcher.getTotalAirTime() == 100 && f.dispatcher.getRemainingTxBudget() == 800);
     f.clock.now = 1221;
     f.dispatcher.loop();
     CHECK(f.radio.attempts == 1);  // 101 ms rounded airtime means 1022 ms of silence.
@@ -144,7 +144,7 @@ TEST(dispatch_shared_tx, "UNIT-DISPATCH-AX25-002", "MeshCore and AX.25 share ord
     f.clock.now = 1322;
     f.complete();
     f.dispatcher.loop();
-    CHECK(f.dispatcher.getTotalAirTime() == 200 && f.dispatcher.getRemainingTxBudget() == 900);
+    CHECK(f.dispatcher.getTotalAirTime() == 200 && f.dispatcher.getRemainingTxBudget() == 800);
     CHECK(f.dispatcher.getNumSentAx25() == 1 && f.dispatcher.getNumSentDirect() == 1);
     f.clock.now = 2343;
     f.dispatcher.loop();
@@ -157,17 +157,52 @@ TEST(dispatch_shared_tx, "UNIT-DISPATCH-AX25-002", "MeshCore and AX.25 share ord
     CHECK(f.dispatcher.getTotalAirTime() == 300 && f.pool.getFreeCount() == 32);
 }
 
+TEST(dispatch_tx_band_edges, "UNIT-DISPATCH-AX25-005", "MeshCore and AX.25 use the actual occupied LoRa channel") {
+	Fixture f;
+	f.dispatcher.tx_band = {902000000, 903000000, 10};
+	f.dispatcher.window = 20000;
+	f.radio.frequency = 902100000;
+	f.radio.bandwidth = 203000;
+	f.begin(10);
+	CHECK(!f.dispatcher.queueAx25(ax25Ui, sizeof(ax25Ui)));
+	f.dispatcher.sendPacket(f.packet(), 0);
+	f.dispatcher.loop();
+	CHECK(f.radio.attempts == 0 && f.pool.getFreeCount() == 32);
+
+	f.radio.frequency = 902101500;
+	CHECK(f.dispatcher.queueAx25(ax25Ui, sizeof(ax25Ui)));
+	f.dispatcher.sendPacket(f.packet(), 0);
+	f.radio.bandwidth = 203001;
+	f.dispatcher.loop();
+	f.dispatcher.loop();
+	CHECK(f.radio.attempts == 0 && f.pool.getFreeCount() == 32);
+
+	f.radio.frequency = 2400000000U;
+	f.dispatcher.tx_band = {};
+	CHECK(f.dispatcher.queueAx25(ax25Ui, sizeof(ax25Ui)));
+	f.dispatcher.sendPacket(f.packet(), 0);
+	f.dispatcher.loop();
+	CHECK(f.radio.attempts == 1);
+	f.complete();
+	CHECK(f.radio.attempts == 2);
+	f.complete();
+	CHECK(f.dispatcher.getTotalAirTime() == 200 && f.pool.getFreeCount() == 32);
+}
+
 TEST(dispatch_ax25_cad, "UNIT-DISPATCH-AX25-003", "AX.25 retries CAD, charges uncertain TX, and rejects a retune") {
     Fixture f;
-    f.begin();
+    f.dispatcher.tx_band = {902000000, 928000000, 90};
+    f.dispatcher.window = 10000;
+    f.begin(10);
+    f.radio.frequency = 900000000;
     CHECK(!f.dispatcher.queueAx25(ax25Ui, sizeof(ax25Ui)));
-    f.dispatcher.srd_band = true;
+    f.radio.frequency = 915000000;
     CHECK(f.dispatcher.queueAx25(ax25Ui, sizeof(ax25Ui)));
-    f.dispatcher.srd_band = false;
+    f.radio.frequency = 900000000;
     f.dispatcher.loop();
     CHECK(f.radio.attempts == 0 && f.pool.getFreeCount() == 32);
 
-    f.dispatcher.srd_band = true;
+    f.radio.frequency = 915000000;
     f.dispatcher.ceiling = 1;
     f.radio.accept = false;
     CHECK(f.dispatcher.queueAx25(ax25Ui, sizeof(ax25Ui)));
@@ -221,7 +256,8 @@ TEST(dispatch_ax25_rx, "UNIT-DISPATCH-AX25-001", "AX.25 RX and bad FCS stay outs
 }
 TEST(dispatch_ax25_link, "UNIT-DISPATCH-AX25-004", "Exclusive ingress and only tracked TX_DONE produces a successful verdict") {
 	Fixture f;
-	f.dispatcher.srd_band = true;
+	f.dispatcher.tx_band = {902000000, 928000000, 90};
+	f.dispatcher.window = 10000;
 	f.begin();
 	static unsigned kissRx, linkRx;
 	static std::vector<std::pair<bool, uint32_t>> sent;
@@ -250,7 +286,8 @@ TEST(dispatch_ax25_link, "UNIT-DISPATCH-AX25-004", "Exclusive ingress and only t
 	f.dispatcher.cancelAx25LinkTx();
 	CHECK(f.dispatcher.ax25TxIdle() && f.pool.getFreeCount() == 32 && sent.size() == 1);
 	CHECK(f.dispatcher.queueAx25Link(ax25Ui, sizeof(ax25Ui), done));
-	f.dispatcher.srd_band = false;
+	f.radio.frequency = 900000000;
+	f.clock.now = 1242;
 	f.dispatcher.loop();
 	CHECK(sent.size() == 2 && !sent.back().first && f.dispatcher.ax25TxIdle());
 	f.dispatcher.setAx25LinkRx(nullptr);

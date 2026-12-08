@@ -220,3 +220,26 @@ TEST(pjson_tz_fraction, "UNIT-PJSON-009", "A quarter-hour timezone survives pref
     CHECK(companionPrefsFromJson(q, u));
     CHECK(q.tz_offset == 5.5f);
 }
+
+
+TEST(pjson_tx_band, "UNIT-PJSON-010", "The optional regional TX configuration validates and survives a reload") {
+	NodePrefs p = defaults();
+	CHECK(!p.tx_band.enabled());
+	CHECK(mesh::parseTxBand("2400000000 2483500000 1", p.tx_band));
+	CHECK(!mesh::parseTxBand("2483500000 2400000000 1", p.tx_band));
+	CHECK(!mesh::parseTxBand("2400000000 2483500000 0", p.tx_band));
+	CHECK(!mesh::parseTxBand("2400000000 4294967296 1", p.tx_band));
+	CHECK(!mesh::parseTxBand("2400000000 2483500000 65537", p.tx_band));
+	CHECK(!mesh::parseTxBand("2400000000 2483500000 1 extra", p.tx_band));
+	MemStream s;
+	CHECK(companionPrefsToJson(p, s));
+	NodePrefs q = defaults();
+	CHECK(companionPrefsFromJson(q, s));
+	CHECK(q.tx_band.low_hz == 2400000000U && q.tx_band.high_hz == 2483500000U &&
+	      q.tx_band.duty_permille == 1);
+	CHECK(mesh::parseTxBand("off", q.tx_band) && !q.tx_band.enabled());
+	MemStream server;
+	CHECK(serverPrefsToJson(p, server));
+	CHECK(serverPrefsFromJson(q, server));
+	CHECK(q.tx_band.valid() && q.tx_band.duty_permille == 1);
+}

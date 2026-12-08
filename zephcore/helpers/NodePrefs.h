@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include <mesh/TxBand.h>
 #include <stdint.h>
 #include <string.h>
 #include "LoRaConfig.h"
@@ -255,6 +256,7 @@ struct NodePrefs {
 	char wifi_ssid[33];
 	char wifi_pwd[64];
 	uint8_t wifi_enabled;           // 1 = join wifi_ssid when set (upstream default)
+	mesh::TxBand tx_band;           // Optional regional TX limits, JSON only
 };
 
 /* Range guards for prefs that came off flash: a blob can be intact and

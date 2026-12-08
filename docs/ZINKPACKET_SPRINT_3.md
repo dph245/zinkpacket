@@ -1,5 +1,8 @@
 # ZInkPacket Sprint 3 – MeshCore- und AX.25-TX
 
+> Historischer Sprint-3-Stand. Seit Sprint 11 gilt die optionale gemeinsame
+> TX-Bandkonfiguration aus [ADR 0019](adr/0019-shared-regional-tx-band.md).
+
 Der bestehende `Dispatcher` ist der gemeinsame Radio Manager. Kodierte
 AX.25-UI-Frames gehen in denselben statischen Paketpool und dieselbe
 Sendewarteschlange wie MeshCore. Ein AX.25-Frame liegt dort mit seiner

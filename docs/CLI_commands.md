@@ -256,7 +256,7 @@ rule examples: [FORWARDER.md](FORWARDER.md).
 **Per-radio keys** (`get`/`set`): `name`, `radio`, `freq`, `tx`, `af`, `dutycycle`, `rxdelay`, `txdelay`,
 `direct.txdelay`, `int.thresh`, `agc.reset.interval`, `cad.auto`, `cad.busycap`, `cad.ceiling`, `cad.offset`,
 `cad.reset`, `cad.stats`, `probe.interval`, `lbt.cadsym`, `lbt.stats`, `freqerr`, `dc.restarts`, `extra.sf`, `radio.rxgain`,
-`radio.fem.rxgain`, `rxduty`, `advert.interval`, `flood.advert.interval`, `path.hash.mode`.
+`radio.fem.rxgain`, `radio.txband`, `rxduty`, `advert.interval`, `flood.advert.interval`, `path.hash.mode`.
 **Per-radio commands**: `tempradio`, `advert`, `advert.zerohop`, `stats-radio`, `stats-packets`,
 `discover.neighbors`.
 
@@ -380,8 +380,9 @@ is rejected. The reply confirms queueing. `ax25 stats` reports completed
 AX.25 sends and the shared estimated TX airtime in milliseconds.
 
 On the Heltec V3, use the [UART/BLE Companion build](ZINKPACKET_SPRINT_3.md)
-at 115200 baud, 8N1. AX.25 TX accepts LoRa channels whose nominal bandwidth
-fits entirely within 869.4–869.65 MHz.
+at 115200 baud, 8N1. MeshCore and AX.25 use the same radio preset and airtime
+budget. If `radio.txband` is configured, the full occupied LoRa channel
+must fit within it.
 
 ## Companion AX.25 Link
 
@@ -476,7 +477,8 @@ The observer role (ESP32, `boards/common/observer.conf`) has its own CLI and, ap
 | `get tx` | TX power in dBm |
 | `get lat` | Stored latitude |
 | `get lon` | Stored longitude |
-| `get dutycycle` | Duty cycle as percentage (e.g. "50.0%") |
+| `get dutycycle` | Base duty cycle as percentage (e.g. "50.0%") |
+| `get radio.txband` | Local CLI. Shows the configured lower and upper band edges in Hz and the duty limit in permille, or `off`. |
 | `get af` | Raw airtime factor value |
 | `get txdelay` | *(ZephCore)* Contention estimate (copies heard per forward) and the LBT slot window it sizes, e.g. `> slots (est=4.2 win=10)`. Forwards and retries after a busy channel wait a random number of slots from the window; it is 10 slots, more on dense sites (up to 64) |
 | `get rxdelay` | *(deprecated)* Always returns "adaptive (rxdelay deprecated)" |
@@ -559,6 +561,7 @@ four radio parameters together, since they are one interop-critical set.
 | `set name <name>` | No `[ ] \ : , ? *` | Set node name |
 | `set repeat <on\|off>` | | Enable or disable packet forwarding. **Companion:** off-grid mode, the same as the display toggle ([OFFGRID.md](OFFGRID.md)), local only and applied at once. `on` moves the node to the nearest of 433.000 / 869.495 / 918.000 MHz and starts forwarding; `off` returns to the frequency it left. A node already on an off-grid frequency stays there both ways. BW, SF, CR and TX power are not touched; the frequency move resets the learned CAD offset. Replies `OK - repeat is now ON (869.495 MHz)`, or `Error: no off-grid frequency for this band` on a 2.4 GHz preset. `set radio` / `set freq` to any other frequency turns it off |
 | `set radio <freq>,<bw>,<sf>,<cr>` | freq 150–2500, bw a LoRa bandwidth: 7.8, 10.4, 15.6, 20.8, 31.25, 41.7, 62.5, 125, 250 or 500 kHz (LR1110 boards start at 10.4, LR2021 boards at 31.25 and also take 203, 406, 812 and 1000, SX127x boards start at 62.5). Any other value is refused, sf 5–12, cr 5–8 | **Comma-separated**, not space-separated — spaces parse as a single argument and the command is rejected. Set radio params *(reboot required)*. If freq, bw or sf actually changed, this also performs a full `set cad.reset` and replies `OK - reboot to apply (CAD reset)` — the learned detPeak offset and its probe statistics belong to the old preset. The radio keeps running the old preset, at its learned offset, until the reboot; CAD adaptation is suspended in the meantime so it cannot re-dirty the reset. A cr-only change resets nothing. |
+| `set radio.txband <low_hz> <high_hz> <duty_permille>` or `set radio.txband off` | Whole Hz, ascending bounds, duty 1–1000 (e.g. 10 = 1%). Default `off`. | Local CLI. Applied immediately and saved. Limits both MeshCore and AX.25 TX using the active modem bandwidth. The lower of this duty limit and the base airtime setting is used. Admin traffic and `cad.ceiling` do not bypass the configured limit. Forwarders use `radio.txband.a` and `radio.txband.b`. |
 | `set freq <mhz>` | 150–2500 *(USB only)* | Set frequency alone *(reboot required)*. Same CAD reset as `set radio` when the frequency actually changes. On LR2021 boards a frequency at or above 1500 MHz also moves the radio to its 2.4 GHz front end — see the note below the table. |
 | `set tx <dbm>` | −9 to board max (default 30) | Set TX power |
 | `set lat <latitude>` | | Set stored latitude |
