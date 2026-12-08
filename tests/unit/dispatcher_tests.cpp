@@ -121,6 +121,44 @@ const uint8_t ax25Ui[] = {
 };
 }
 
+TEST(dispatch_ax25_admin_budget, "UNIT-DISPATCH-AX25-006", "Only the due MeshCore admin packet bypasses an exhausted legacy budget") {
+	Fixture f;
+	f.begin(10);
+	f.dispatcher.sendPacket(f.packet(), 0);
+	f.dispatcher.loop();
+	f.complete();
+	CHECK(f.dispatcher.queueAx25(ax25Ui, sizeof(ax25Ui)));
+	f.dispatcher.sendPacket(f.packet(PAYLOAD_TYPE_CONTROL, ROUTE_TYPE_DIRECT), 0);
+	f.dispatcher.loop();
+	CHECK(f.radio.attempts == 2 && f.radio.sent.back().front() == ((PAYLOAD_TYPE_CONTROL << 2) | ROUTE_TYPE_DIRECT));
+	f.complete();
+	CHECK(f.radio.attempts == 2 && f.pool.getOutboundTotal() == 1);
+	f.clock.now += 501;
+	f.dispatcher.loop();
+	CHECK(f.radio.attempts == 3 && f.radio.sent.back().size() == sizeof(ax25Ui));
+	f.complete();
+}
+
+TEST(dispatch_ax25_answer_deadline, "UNIT-DISPATCH-AX25-007", "A regional hold cannot put an expired AX.25 answer on air") {
+	Fixture f;
+	f.dispatcher.tx_band = {902000000, 928000000, 10};
+	f.dispatcher.window = 3600000;
+	f.begin(10);
+	f.radio.airtime = 1000;
+	f.dispatcher.sendPacket(f.packet(), 0);
+	f.dispatcher.loop();
+	f.clock.now += 1000;
+	f.complete();
+	static int verdict;
+	verdict = -1;
+	f.dispatcher.setAx25LinkRx(+[](const ax25_frame &) {});
+	CHECK(f.dispatcher.queueAx25Link(ax25Ui, sizeof(ax25Ui),
+		+[](bool sent, uint32_t) { verdict = sent; }, 10000));
+	f.clock.now += 100000;
+	f.dispatcher.loop();
+	CHECK(f.radio.attempts == 1 && verdict == 0 && f.dispatcher.ax25TxIdle());
+}
+
 TEST(dispatch_shared_tx, "UNIT-DISPATCH-AX25-002", "MeshCore and AX.25 share ordering, airtime and band pacing") {
     Fixture f;
     f.dispatcher.tx_band = {902000000, 928000000, 90};

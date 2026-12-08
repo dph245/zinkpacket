@@ -265,6 +265,8 @@ An optional local `radio.txband` setting applies to both protocols before TX.
 The Dispatcher checks the occupied channel using the active LoRa center frequency
 and modem bandwidth, including a temporary preset. The setting caps the shared
 airtime budget and spaces transmissions. See [ADR 0019](adr/0019-shared-regional-tx-band.md).
+With the optional interval off, only the selected MeshCore management packet
+can use the legacy low-credit exception.
 
 The [AX.25 KISS build](ZINKPACKET_SPRINT_4.md) connects a dedicated UART
 to the same Dispatcher. It accepts KISS port 0 Data and sends accepted
@@ -289,6 +291,9 @@ Only the tracked command's successful radio completion arms T1.
 The [data path](ZINKPACKET_SPRINT_9.md) adds one outstanding I frame with
 modulo-8 sequence numbers, RR/RNR/REJ, and a one-frame receive mailbox.
 The same one-shot event wakes the mesh thread at the next T1 or T2 deadline.
+For incoming SABM or DISC, UA is tracked to radio completion. The response
+window is bounded by the local T1 setting. Session changes clear the receive
+mailbox, and WA8DED reports local backpressure in its channel status.
 
 The [WA8DED adapter](ZINKPACKET_SPRINT_10.md) can take over the Heltec
 BLE profile's AX.25 UART at an idle boundary. The adapter parses host

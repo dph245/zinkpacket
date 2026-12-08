@@ -43,7 +43,7 @@ bool Ax25Link::configure(const ax25_address &address)
 	return true;
 }
 
-bool Ax25Link::emit(const ax25_address &to, ax25_frame_type type, bool command, bool pf)
+bool Ax25Link::emit(const ax25_address &to, ax25_frame_type type, bool command, bool pf, uint32_t lifetime)
 {
 	ax25_frame frame{};
 	frame.address_count = 2;
@@ -63,7 +63,7 @@ bool Ax25Link::emit(const ax25_address &to, ax25_frame_type type, bool command, 
 		frame.information = txData;
 		frame.information_length = txLength;
 	}
-	return send(frame, command);
+	return send(frame, command || lifetime != 0, lifetime);
 }
 
 bool Ax25Link::connect(const ax25_address &address)
@@ -104,7 +104,8 @@ void Ax25Link::finish(State state, Result result)
 	t1Running = false;
 	replyPending = replyFinal = false;
 	vs = va = vr = 0;
-	txLength = recoveryCount = 0;
+	txLength = rxLength = rxOffset = recoveryCount = 0;
+	rxAvailable = false;
 	pollOutstanding = peerBusy = localBusy = rejectSent = receivedInSequence = false;
 	current = state;
 	lastResult = result;
@@ -254,20 +255,25 @@ void Ax25Link::receive(const ax25_frame &frame, uint32_t now)
 
 	if (destination.address_flag) {
 		if (type == AX25_SABM) {
-			const bool accept = current == State::Down || (samePeer && current != State::Disconnecting);
-			if (emit(source, accept ? AX25_UA : AX25_DM, false, pf) && accept &&
-			    current != State::Connecting) {
-				peer = source;
-				sentAttempts = 0;
-				finish(State::Up, Result::Connected);
+			if (current == State::Down || (samePeer && (current == State::Up || current == State::Accepting))) {
+				beginAnswer(State::Accepting, source, pf, now);
+			} else {
+				emit(source, samePeer && current == State::Connecting ? AX25_UA : AX25_DM, false, pf);
 			}
-		} else if (type == AX25_DISC) {
-			const bool accept = samePeer && (current == State::Up || current == State::Disconnecting);
-			if (emit(source, accept ? AX25_UA : AX25_DM, false, pf) && samePeer && current == State::Up) {
-				finish(State::Down, Result::Released);
-			}
+			return;
 		}
-		if (type == AX25_SABM || type == AX25_DISC) return;
+		if (type == AX25_DISC) {
+			if (samePeer && (current == State::Up || current == State::Accepting || current == State::Releasing)) {
+				beginAnswer(State::Releasing, source, pf, now);
+			} else {
+				emit(source, samePeer && current == State::Disconnecting ? AX25_UA : AX25_DM, false, pf);
+			}
+			return;
+		}
+		if (current == State::Down && pf) {
+			emit(source, AX25_DM, false, true);
+			return;
+		}
 	}
 
 	if (current == State::Up && samePeer) {
@@ -297,11 +303,38 @@ void Ax25Link::receive(const ax25_frame &frame, uint32_t now)
 	}
 }
 
+void Ax25Link::beginAnswer(State state, const ax25_address &source, bool final, uint32_t now)
+{
+	finish(state, Result::None);
+	peer = source;
+	sentAttempts = 0;
+	answerStarted = now;
+	answerFinal = final;
+	tryAnswer(now);
+}
+
+void Ax25Link::tryAnswer(uint32_t now)
+{
+	const uint32_t lifetime = timeLeft(now, answerStarted, T1Ms);
+	if (!lifetime) {
+		finish(State::Down, current == State::Releasing ? Result::Released : Result::Timeout);
+	} else if (!waitingForTx()) {
+		t2Started = now;
+		if (emit(peer, AX25_UA, false, answerFinal, lifetime)) queued = Tx::Answer;
+	}
+}
+
 void Ax25Link::txComplete(bool sent, uint32_t now)
 {
 	const auto sentFrame = queued;
 	if (sentFrame == Tx::None) return;
 	queued = Tx::None;
+	if (sentFrame == Tx::Answer) {
+		if (current == State::Releasing) finish(State::Down, Result::Released);
+		else if (sent) finish(State::Up, Result::Connected);
+		else finish(State::Down, Result::TxFailed);
+		return;
+	}
 	if (!sent) {
 		finish(State::Down, Result::TxFailed);
 		return;
@@ -326,6 +359,11 @@ uint32_t Ax25Link::remaining(uint32_t now) const
 
 uint32_t Ax25Link::nextWake(uint32_t now) const
 {
+	if (answering()) {
+		const uint32_t deadline = timeLeft(now, answerStarted, T1Ms);
+		const uint32_t retry = waitingForTx() ? NoWake : timeLeft(now, t2Started, T2Ms);
+		return deadline < retry ? deadline : retry;
+	}
 	const uint32_t t1 = t1Running ? remaining(now) : NoWake;
 	const uint32_t t2 = replyPending ? timeLeft(now, t2Started, T2Ms) : NoWake;
 	return t1 < t2 ? t1 : t2;
@@ -333,6 +371,10 @@ uint32_t Ax25Link::nextWake(uint32_t now) const
 
 void Ax25Link::expire(uint32_t now)
 {
+	if (answering()) {
+		if (nextWake(now) == 0) tryAnswer(now);
+		return;
+	}
 	if (replyPending && !timeLeft(now, t2Started, T2Ms)) {
 		t2Started = now; // If the shared queue is full, keep the pending response.
 		immediateReply(replyType, replyFinal, now);

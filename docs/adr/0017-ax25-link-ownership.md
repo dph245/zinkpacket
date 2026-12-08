@@ -34,3 +34,14 @@ mode begins with direct modulo-8 establishment and release.
 ## Status
 
 Accepted in ZInkPacket Sprint 8.
+
+## Incoming UA completion
+
+SABM and DISC reserve the same callback slot for the UA response. The
+local T1 setting bounds the response window from receipt of the command.
+If the shared pool is full, T2 schedules another attempt within that
+window. The Dispatcher checks the remaining window against estimated
+airtime before starting TX. On expiry the state machine cancels any queued
+response and releases the channel. A positive TX verdict is required
+before reporting an incoming connection as established. AX.25 T1 for an
+outgoing command still starts at that command's TX completion.

@@ -33,7 +33,7 @@ const ax25_address peer{{'P','E','E','R'}, 4, 2, false};
 
 struct Fixture {
 	TestStream stream;
-	Ax25Link link{[](const ax25_frame &frame, bool) {
+	Ax25Link link{[](const ax25_frame &frame, bool, uint32_t) {
 		uint8_t bytes[255];
 		size_t length;
 		CHECK(ax25_encode(&frame, bytes, sizeof(bytes), &length) == AX25_OK);
@@ -68,16 +68,17 @@ struct Fixture {
 		feed({27, 'J', 'H', 'O', 'S', 'T', '1', 13});
 		reply({'*'});
 	}
-	void incoming(ax25_frame_type type, bool command, const uint8_t *info = nullptr, size_t length = 0) {
+	void incoming(ax25_frame_type type, bool command, const uint8_t *info = nullptr, size_t length = 0, uint8_t ns = 0, ax25_address source = peer) {
 		ax25_frame frame{};
 		frame.address_count = 2;
 		frame.addresses[0] = local;
-		frame.addresses[1] = peer;
+		frame.addresses[1] = source;
 		frame.addresses[0].address_flag = command;
 		frame.addresses[1].address_flag = !command;
 		frame.control.type = type;
 		frame.control.poll_final = true;
 		if (type == AX25_I) {
+			frame.control.send_sequence = ns;
 			frame.pid[0] = 0xf0;
 			frame.pid_length = 1;
 			frame.information = info;
@@ -147,6 +148,7 @@ TEST(wa8ded_data, "UNIT-WA8DED-003", "Binary data remain opaque and one write re
 	f.enter();
 	CHECK(f.link.configure(local));
 	f.incoming(AX25_SABM, true);
+	f.link.txComplete(true, 101);
 	const uint8_t data[] = {0, 0x1b, 0xc0, 0xff};
 	f.incoming(AX25_I, true, data, sizeof(data));
 	f.stream.room = 1;
@@ -173,6 +175,7 @@ TEST(wa8ded_counts, "UNIT-WA8DED-004", "The full WA8DED count is consumed before
 	f.enter();
 	CHECK(f.link.configure(local));
 	f.incoming(AX25_SABM, true);
+	f.link.txComplete(true, 101);
 	f.feed({1, 0, 255});
 	for (int i = 0; i < 255; ++i) f.feed({0});
 	f.reply({});
@@ -180,4 +183,49 @@ TEST(wa8ded_counts, "UNIT-WA8DED-004", "The full WA8DED count is consumed before
 	f.reply(1, 2, "FRAME TOO LONG");
 	f.cmd(1, "G1");
 	f.reply(1, 3, "(1) CONNECTED to PEER-2");
+}
+
+TEST(wa8ded_session_mailbox, "UNIT-WA8DED-005", "Unread data cannot cross a disconnect and a new peer on channel 1") {
+	Fixture f;
+	f.enter();
+	CHECK(f.link.configure(local));
+	f.incoming(AX25_SABM, true);
+	f.link.txComplete(true, 101);
+	f.cmd(1, "G");
+	f.reply(1, 3, "(1) CONNECTED to PEER-2");
+	const uint8_t oldData[] = {'A'};
+	f.incoming(AX25_I, true, oldData, sizeof(oldData));
+	f.incoming(AX25_DISC, true);
+	f.link.txComplete(true, 102);
+	f.host.observeLink();
+	const ax25_address next{{'N','E','X','T'}, 4, 3, false};
+	f.incoming(AX25_SABM, true, nullptr, 0, 0, next);
+	f.link.txComplete(true, 103);
+	f.cmd(1, "G");
+	f.reply(1, 3, "(1) DISCONNECTED fm PEER-2");
+	f.cmd(1, "G");
+	f.reply(1, 3, "(1) CONNECTED to NEXT-3");
+	f.cmd(1, "G");
+	f.reply({1, 0});
+	const uint8_t newData[] = {'B'};
+	f.incoming(AX25_I, true, newData, sizeof(newData), 0, next);
+	f.cmd(1, "G");
+	f.reply({1, 7, 0, 'B'});
+}
+
+TEST(wa8ded_local_busy, "UNIT-WA8DED-006", "Status L reports local busy until the host drains the data") {
+	Fixture f;
+	f.enter();
+	CHECK(f.link.configure(local));
+	f.incoming(AX25_SABM, true);
+	f.link.txComplete(true, 101);
+	const uint8_t data[] = {'A'};
+	f.incoming(AX25_I, true, data, sizeof(data));
+	f.incoming(AX25_I, true, data, sizeof(data), 1);
+	f.cmd(1, "L");
+	f.reply(1, 1, "1 1 0 0 0 7");
+	f.cmd(1, "G0");
+	f.reply({1, 7, 0, 'A'});
+	f.cmd(1, "L");
+	f.reply(1, 1, "1 0 0 0 0 4");
 }
