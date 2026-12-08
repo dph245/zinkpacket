@@ -513,3 +513,24 @@ TEST(ax25_link_context_independence, "UNIT-AX25-LINK-010", "Link timers, acknowl
 	CHECK(bank[1].readData(bytes, sizeof(bytes), length, more, 10403));
 	CHECK(length == 1 && bytes[0] == 'B' && !more && bank[0].hasRxData());
 }
+
+TEST(ax25_link_first_data_after_busy_polls, "UNIT-AX25-LINK-011", "A first I frame gets its own recovery budget after busy polling") {
+	auto a = connected();
+	a.receive(supervisory(AX25_RNR, 0), 2);
+	CHECK(a.peerIsBusy() && a.sendData(payload, sizeof(payload)));
+	CHECK(outgoing.back().control.type == AX25_RR && outgoing.back().control.poll_final);
+	uint32_t now = 3;
+	a.txComplete(true, now);
+	for (unsigned retry = 1; retry <= Ax25Link::N2; ++retry) {
+		now += Ax25Link::T1Ms;
+		a.expire(now++);
+		CHECK(a.dataRetries() == retry && a.waitingForTx());
+		a.txComplete(true, now);
+	}
+	a.receive(supervisory(AX25_RR, 0, true), ++now);
+	CHECK(outgoing.back().control.type == AX25_I && a.waitingForTx());
+	a.txComplete(true, ++now);
+	CHECK(a.dataRetries() == 0 && a.txSequence() == 1 && a.txAcknowledged() == 0);
+	a.expire(now + Ax25Link::T1Ms);
+	CHECK(a.state() == State::Up && a.waitingForTx() && a.dataRetries() == 1);
+}

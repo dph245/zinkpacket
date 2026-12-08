@@ -22,7 +22,6 @@ public:
 	bool connect(const char *route);
 	size_t maxTxInfo() const;
 	bool disconnect();
-	void holdReceive() { receiveHeld = true; }
 	bool sendData(const uint8_t *data, size_t length);
 	bool readData(uint8_t *data, size_t capacity, size_t &length, bool &more, uint32_t now);
 	void receive(const ax25_frame &frame, uint32_t now);
@@ -38,14 +37,14 @@ public:
 	uint32_t remaining(uint32_t now) const;
 	uint32_t nextWake(uint32_t now) const;
 	static constexpr uint32_t NoWake = UINT32_MAX;
-	bool dataPending() const { return txLength != 0; }
+	bool dataPending() const { return txPidLength != 0; }
 	bool canSendData() const {
 		return current == State::Up && !waitingForTx() && !pollOutstanding && !dataPending();
 	}
 	bool hasRxData() const { return rxAvailable; }
 	unsigned dataRetries() const { return recoveryCount; }
 	bool peerIsBusy() const { return peerBusy; }
-	bool localIsBusy() const { return localBusy || receiveHeld; }
+	bool localIsBusy() const { return localBusy || receiveMode == ReceiveMode::Held; }
 	bool rejectPending() const { return rejectSent; }
 	unsigned txSequence() const { return vs; }
 	unsigned txAcknowledged() const { return va; }
@@ -60,6 +59,7 @@ public:
 private:
 	friend class Ax25Links;
 	friend class Ax25Digi;
+	enum class ReceiveMode { Endpoint, Held, Forward };
 	enum class Tx { None, Control, Data, Poll, Answer };
 	struct Route {
 		ax25_address destination{};
@@ -76,6 +76,9 @@ private:
 	void beginAnswer(State state, const ax25_frame &frame, uint32_t now);
 	void tryAnswer(uint32_t now);
 	bool answering() const { return current == State::Accepting || current == State::Releasing; }
+	bool sendInformation(const uint8_t *data, size_t length, const uint8_t *pid, uint8_t pidLength);
+	void setReceiveMode(ReceiveMode mode, uint32_t now);
+	void releaseReceive(uint32_t now);
 	bool queueData();
 	bool queuePoll();
 	void acknowledge(uint8_t nr);
@@ -100,7 +103,8 @@ private:
 	uint8_t vs = 0, va = 0, vr = 0;
 	uint8_t recoveryCount = 0;
 	bool pollOutstanding = false, peerBusy = false, localBusy = false, rejectSent = false;
-	bool receivedInSequence = false, receiveHeld = false;
+	bool receivedInSequence = false;
+	ReceiveMode receiveMode = ReceiveMode::Endpoint;
 	bool replyPending = false, replyFinal = false;
 	ax25_frame_type replyType = AX25_RR;
 	uint32_t t2Started = 0, answerStarted = 0;
@@ -108,7 +112,8 @@ private:
 	bool setupTimedOut = false;
 	uint32_t sentData = 0, repeatedData = 0, receivedData = 0, duplicateData = 0;
 	uint8_t txData[MaxInfo], rxData[MaxInfo];
-	uint8_t txLength = 0, rxLength = 0, rxOffset = 0;
+	uint8_t txPid[2], rxPid[2];
+	uint8_t txLength = 0, txPidLength = 0, rxLength = 0, rxPidLength = 0, rxOffset = 0;
 	bool rxAvailable = false;
 };
 

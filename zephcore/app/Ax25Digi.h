@@ -9,10 +9,7 @@ class Ax25Digi {
 public:
 	Ax25Digi(Ax25Link::Send send, Ax25Link::Cancel cancel)
 		: upstream(send, cancel, Upstream), downstream(send, cancel, Downstream)
-	{
-		upstream.holdReceive();
-		downstream.holdReceive();
-	}
+	{}
 
 	bool receive(const ax25_frame &frame, const ax25_address &digi, bool extended, uint32_t now);
 	void addPath(uint8_t segment, ax25_frame &frame) const;
@@ -30,10 +27,13 @@ private:
 	bool start(const ax25_frame &frame, const ax25_address &digi);
 	void advance(uint32_t now);
 	void close(Ax25Link &link, uint32_t now);
+	bool forward(Ax25Link &rx, Ax25Link &tx, uint32_t now);
 
 	Ax25Link upstream, downstream;
 	ax25_address source{}, destination{}, via[AX25_MAX_VIA]{};
 	uint8_t viaCount = 0, split = 0;
 	bool inUse = false, downstreamStarted = false, closePending = false;
 	uint32_t closeStarted = 0, closeAttempted = 0;
+	bool forwardPending = false;
+	uint32_t forwardAttempted = 0;
 };

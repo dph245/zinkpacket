@@ -283,8 +283,13 @@ one explicitly routed modulo-8 pair in addition to the four local
 endpoint links. It sends a local upstream UA and starts a separate
 downstream setup after the UA transmits. Each segment retains the two
 original endpoint callsigns and emits the full directed VIA list with H
-marked through this relay. Both directions use RNR with N(R) = 0 during
-this increment. Transparent mode remains the boot default.
+marked through this relay. Each direction uses the input segment's
+receive mailbox and the output segment's outstanding I-frame buffer.
+The input segment acknowledges at mailbox admission. A full mailbox
+advertises RNR. Moving the frame to the output buffer frees the mailbox
+and resumes the input segment with RR. PID and payload bytes are
+preserved, and each segment manages its own sequence numbers and
+recovery. Transparent mode remains the boot default.
 [ADR 0023](adr/0023-ax25-segmented-digipeating.md).
 
 The [AX.25 KISS build](ZINKPACKET_SPRINT_4.md) connects a dedicated UART

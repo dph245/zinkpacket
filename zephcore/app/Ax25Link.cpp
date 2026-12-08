@@ -66,8 +66,8 @@ bool Ax25Link::emit(const Route &to, ax25_frame_type type, bool command, bool pf
 	}
 	if (type == AX25_I) {
 		frame.control.send_sequence = va;
-		frame.pid[0] = 0xf0;
-		frame.pid_length = 1;
+		memcpy(frame.pid, txPid, txPidLength);
+		frame.pid_length = txPidLength;
 		frame.information = txData;
 		frame.information_length = txLength;
 	}
@@ -156,7 +156,7 @@ void Ax25Link::finish(State state, Result result)
 	t1Running = false;
 	replyPending = replyFinal = false;
 	vs = va = vr = 0;
-	txLength = rxLength = rxOffset = recoveryCount = 0;
+	txPidLength = rxLength = rxOffset = recoveryCount = 0;
 	rxAvailable = false;
 	pollOutstanding = peerBusy = localBusy = rejectSent = receivedInSequence = false;
 	current = state;
@@ -186,12 +186,20 @@ size_t Ax25Link::maxTxInfo() const
 
 bool Ax25Link::sendData(const uint8_t *data, size_t length)
 {
-	if (!canSendData() || !length || length > maxTxInfo()) return false;
-	memcpy(txData, data, length);
+	const uint8_t pid = 0xf0;
+	return length && sendInformation(data, length, &pid, 1);
+}
+
+bool Ax25Link::sendInformation(const uint8_t *data, size_t length, const uint8_t *pid, uint8_t pidLength)
+{
+	if (!canSendData() || length > maxTxInfo() + 1 - pidLength) return false;
+	if (length) memcpy(txData, data, length);
+	memcpy(txPid, pid, pidLength);
+	txPidLength = pidLength;
 	txLength = length;
 	recoveryCount = 0;
 	if (peerBusy ? queuePoll() : queueData()) return true;
-	txLength = 0;
+	txPidLength = 0;
 	return false;
 }
 
@@ -203,12 +211,24 @@ bool Ax25Link::readData(uint8_t *data, size_t capacity, size_t &length, bool &mo
 	memcpy(data, rxData + rxOffset, length);
 	rxOffset += length;
 	more = rxOffset < rxLength;
-	rxAvailable = more;
-	if (!more && localBusy) {
-		localBusy = false;
-		immediateReply(AX25_RR, false, now);
-	}
+	if (!more) releaseReceive(now);
 	return true;
+}
+
+void Ax25Link::setReceiveMode(ReceiveMode mode, uint32_t now)
+{
+	const bool wasHeld = receiveMode == ReceiveMode::Held;
+	receiveMode = mode;
+	if (wasHeld && mode == ReceiveMode::Forward && !rxAvailable) releaseReceive(now);
+}
+
+void Ax25Link::releaseReceive(uint32_t now)
+{
+	rxAvailable = false;
+	if (!localBusy || receiveMode == ReceiveMode::Held) return;
+	localBusy = false;
+	if (replyPending && replyType == AX25_RNR && !replyFinal) scheduleReply(AX25_RR, false, now);
+	else immediateReply(AX25_RR, false, now);
 }
 
 void Ax25Link::scheduleReply(ax25_frame_type type, bool final, uint32_t now)
@@ -232,14 +252,15 @@ void Ax25Link::acknowledge(uint8_t nr)
 {
 	if (nr == va) return;
 	va = nr;
-	txLength = recoveryCount = 0;
+	txPidLength = recoveryCount = 0;
 	if (queued == Tx::Data || (queued == Tx::Poll && !pollOutstanding)) cancelQueued();
 	if (!pollOutstanding) t1Running = false;
 }
 
 void Ax25Link::receiveInformation(const ax25_frame &frame, uint32_t now)
 {
-	if (receiveHeld) {
+	if (receiveMode == ReceiveMode::Held) {
+		localBusy = true;
 		immediateReply(AX25_RNR, frame.control.poll_final, now);
 		return;
 	}
@@ -248,12 +269,17 @@ void Ax25Link::receiveInformation(const ax25_frame &frame, uint32_t now)
 	if (ns == vr && !rxAvailable) {
 		if (frame.information_length) memcpy(rxData, frame.information, frame.information_length);
 		rxLength = frame.information_length;
+		memcpy(rxPid, frame.pid, frame.pid_length);
+		rxPidLength = frame.pid_length;
 		rxOffset = 0;
 		rxAvailable = receivedInSequence = true;
 		++receivedData;
 		vr = nextSequence(vr);
 		rejectSent = false;
-		if (poll) immediateReply(AX25_RR, true, now);
+		if (receiveMode == ReceiveMode::Forward) {
+			localBusy = true;
+			scheduleReply(AX25_RNR, poll, now);
+		} else if (poll) immediateReply(AX25_RR, true, now);
 		else scheduleReply(AX25_RR, false, now);
 	} else if (receivedInSequence && nextSequence(ns) == vr) {
 		++duplicateData;
@@ -271,7 +297,10 @@ void Ax25Link::receiveSupervisory(const ax25_control &control, bool command, uin
 {
 	const bool wasBusy = peerBusy;
 	peerBusy = control.type == AX25_RNR;
-	if (command && control.poll_final) immediateReply(localIsBusy() ? AX25_RNR : AX25_RR, true, now);
+	if (command && control.poll_final) {
+		if (receiveMode == ReceiveMode::Held) localBusy = true;
+		immediateReply(localIsBusy() ? AX25_RNR : AX25_RR, true, now);
+	}
 
 	if (peerBusy && queued == Tx::Data) {
 		cancelQueued();
@@ -384,7 +413,7 @@ void Ax25Link::receive(const ax25_frame &frame, uint32_t now)
 		if (type == AX25_DM && !command && (!pf || pollOutstanding)) {
 			finish(State::Down, Result::Released);
 		} else if (type == AX25_I && command && (nr == va || nr == vs) &&
-			   (receiveHeld || (frame.pid_length == 1 && frame.pid[0] == 0xf0 &&
+			   (receiveMode != ReceiveMode::Endpoint || (frame.pid_length == 1 && frame.pid[0] == 0xf0 &&
 					    frame.information_length <= MaxInfo))) {
 			acknowledge(nr);
 			receiveInformation(frame, now);
@@ -449,8 +478,12 @@ void Ax25Link::txComplete(bool sent, uint32_t now)
 	}
 	if (sentFrame == Tx::Data) {
 		++sentData;
-		if (va == vs) vs = nextSequence(vs);
-		else ++repeatedData;
+		if (va == vs) {
+			vs = nextSequence(vs);
+			recoveryCount = 0;
+		} else {
+			++repeatedData;
+		}
 	} else if (sentFrame == Tx::Poll) {
 		pollOutstanding = true;
 	} else {
