@@ -1,5 +1,7 @@
 #include "dispatcher_fixture.h"
 #include <mesh/LbtBackoff.h>
+#include <zephpacket/ax25.h>
+#include <zephyr/sys/printk.h>
 #include <cstring>
 #include <set>
 using namespace test_support;
@@ -111,6 +113,35 @@ TEST(dispatch_rx_ownership, "UNIT-DISPATCH-010", "Manual hold and delayed retran
     CHECK(f.pool.getOutboundTotal() == 1 && f.radio.attempts == 0);
     CHECK(f.dispatcher.wakes.back() == 200 && f.pool.peekNextOutboundPriority(300) == 3);
     f.clock.now = 300; f.dispatcher.loop(); f.complete(); CHECK(f.pool.getFreeCount() == 32);
+}
+TEST(dispatch_ax25_rx, "UNIT-DISPATCH-AX25-001", "AX.25 RX and bad FCS stay outside the MeshCore path") {
+    Fixture f; f.begin();
+    consoleLog.clear();
+
+    // Independent reference-sender fixture A01, including the low-byte-first FCS.
+    const std::vector<uint8_t> good = {
+        0xb4, 0xa0, 0xa4, 0xb0, 0x40, 0x40, 0xe0, 0xb4, 0xa0, 0xa8, 0x8a, 0xa6, 0xa8, 0x61,
+        0x03, 0xf0, 0x5a, 0x50, 0x52, 0x45, 0x46, 0x30, 0x37, 0x20, 0x41, 0x30, 0x31, 0xb1, 0xae,
+    };
+    auto badFcs = good;
+    badFcs.back() ^= 1;
+    auto badAddress = good;
+    badAddress[0] |= 1; // An on-wire callsign octet must have bit zero clear.
+    const uint16_t fcs = ax25_fcs(badAddress.data(), badAddress.size() - 2);
+    badAddress[badAddress.size() - 2] = static_cast<uint8_t>(fcs);
+    badAddress.back() = static_cast<uint8_t>(fcs >> 8);
+
+    f.radio.incoming = {{0x3e, 0, 'M', '1'}, good, badFcs, badAddress, {0x3e, 0, 'M', '2'}};
+    f.dispatcher.loop();
+    CHECK(f.radio.incoming.empty() && f.dispatcher.received.size() == 2);
+    CHECK(f.dispatcher.received[0].payload_len == 2 &&
+          std::memcmp(f.dispatcher.received[0].payload, "M1", 2) == 0);
+    CHECK(f.dispatcher.received[1].payload_len == 2 &&
+          std::memcmp(f.dispatcher.received[1].payload, "M2", 2) == 0);
+    CHECK(f.dispatcher.getNumRecvDirect() == 2 && f.dispatcher.getReceiveAirTime() == 200);
+    CHECK(f.pool.getFreeCount() == 32 && f.radio.attempts == 0);
+    CHECK(consoleLog == "AX25 RX src=ZPTEST-0 dst=ZPRX-0 via=0 len=29 info_len=11 rssi_dbm=-90 "
+                        "snr_q4=-9 fcs=ok crc=aeb1\nAX25 DROP fcs=bad len=29 crc=afb1\n");
 }
 TEST(dispatch_maintenance, "UNIT-DISPATCH-011", "Maintenance never consumes TX completion and reports CAD changes") {
     Fixture f; f.begin(); f.dispatcher.sendPacket(f.packet(), 0); f.dispatcher.loop();

@@ -247,6 +247,17 @@ Path_len byte:
 
 ### 4.5 Dispatcher Scheduling
 
+ZInkPacket checks for AX.25 after the radio has accepted the LoRa packet and
+before allocating a MeshCore packet. A shifted AX.25 destination starts at
+`0x60` or higher. MeshCore version-0 headers are below `0x40` and follow the
+existing receive path. The AX.25 codec checks the address chain, frame format
+and FCS. Supported frames produce a separate `AX25 RX` console record.
+Frames with a valid address chain and an incorrect FCS produce
+`AX25 DROP fcs=bad`. Neither record enters the MeshCore counters, routing
+or Companion protocol.
+The [Sprint 2 report](ZINKPACKET_SPRINT_2.md) describes the console fields
+and the Heltec verification.
+
 The Dispatcher runs a tight loop:
 
 ```

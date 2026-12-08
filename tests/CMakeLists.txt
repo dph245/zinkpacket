@@ -57,6 +57,7 @@ add_executable(zephcore_unit
   support/hash_capture.cpp
   support/identity_utils_boundary.cpp
   ${PRODUCTION}/src/Dispatcher.cpp
+  ${PRODUCTION}/lib/ax25/ax25.c
   ${PRODUCTION}/src/Identity.cpp
   ${PRODUCTION}/lib/monocypher/monocypher.c
   ${PRODUCTION}/lib/monocypher/monocypher-ed25519.c
