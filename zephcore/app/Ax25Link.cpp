@@ -37,6 +37,7 @@ bool Ax25Link::configure(const ax25_address &address)
 	local = address;
 	peer = {};
 	lastResult = Result::None;
+	setupTimedOut = false;
 	sentAttempts = 0;
 	rxAvailable = false;
 	sentData = repeatedData = receivedData = duplicateData = 0;
@@ -73,6 +74,7 @@ bool Ax25Link::connect(const ax25_address &address)
 	peer = address;
 	current = State::Connecting;
 	lastResult = Result::None;
+	setupTimedOut = false;
 	sentAttempts = 0;
 	queued = Tx::Control;
 	return true;
@@ -94,12 +96,14 @@ bool Ax25Link::disconnect()
 
 void Ax25Link::cancelQueued()
 {
-	if (waitingForTx()) cancel();
+	if (waitingForTx()) cancel(false);
 	queued = Tx::None;
 }
 
 void Ax25Link::finish(State state, Result result)
 {
+	setupTimedOut = current == State::Connecting && state == State::Down && result == Result::Timeout;
+	waitingForAnswerDone = false;
 	cancelQueued();
 	t1Running = false;
 	replyPending = replyFinal = false;
@@ -276,10 +280,17 @@ void Ax25Link::receive(const ax25_frame &frame, uint32_t now)
 		}
 	}
 
+	if (current == State::Down && setupTimedOut && type == AX25_UA && pf &&
+	    !destination.address_flag && sameAddress(source, peer)) {
+		// The peer may have opened the link after our final setup attempt expired.
+		if (emit(source, AX25_DM, false, false)) setupTimedOut = false;
+		return;
+	}
+
 	if (current == State::Up && samePeer) {
 		const bool command = destination.address_flag;
 		const auto nr = frame.control.receive_sequence;
-		if (type == AX25_DM && !command && pf && pollOutstanding) {
+		if (type == AX25_DM && !command && (!pf || pollOutstanding)) {
 			finish(State::Down, Result::Released);
 		} else if (type == AX25_I && command && frame.pid_length == 1 && frame.pid[0] == 0xf0 &&
 			   frame.information_length <= MaxInfo && (nr == va || nr == vs)) {
@@ -317,6 +328,11 @@ void Ax25Link::tryAnswer(uint32_t now)
 {
 	const uint32_t lifetime = timeLeft(now, answerStarted, T1Ms);
 	if (!lifetime) {
+		if (waitingForTx() && !cancel(true)) {
+			waitingForAnswerDone = true;
+			return;
+		}
+		queued = Tx::None;
 		finish(State::Down, current == State::Releasing ? Result::Released : Result::Timeout);
 	} else if (!waitingForTx()) {
 		t2Started = now;
@@ -360,6 +376,7 @@ uint32_t Ax25Link::remaining(uint32_t now) const
 uint32_t Ax25Link::nextWake(uint32_t now) const
 {
 	if (answering()) {
+		if (waitingForAnswerDone) return NoWake;
 		const uint32_t deadline = timeLeft(now, answerStarted, T1Ms);
 		const uint32_t retry = waitingForTx() ? NoWake : timeLeft(now, t2Started, T2Ms);
 		return deadline < retry ? deadline : retry;

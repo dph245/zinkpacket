@@ -153,7 +153,8 @@ void Wa8dedHost::queryStatus()
 	case State::Disconnecting:
 	case State::Releasing: state = 3; break;
 	case State::Up:
-		if (link.localIsBusy()) state = link.peerIsBusy() ? (sent ? 12 : 9) : (sent ? 10 : 7);
+		if (link.localIsBusy() && link.rejectPending()) state = link.peerIsBusy() ? 15 : 13;
+		else if (link.localIsBusy()) state = link.peerIsBusy() ? (sent ? 12 : 9) : (sent ? 10 : 7);
 		else state = link.peerIsBusy() ? (sent ? 11 : 8) : (sent ? 6 : 4);
 		break;
 	}

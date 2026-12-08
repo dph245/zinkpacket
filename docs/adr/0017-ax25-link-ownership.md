@@ -41,7 +41,14 @@ SABM and DISC reserve the same callback slot for the UA response. The
 local T1 setting bounds the response window from receipt of the command.
 If the shared pool is full, T2 schedules another attempt within that
 window. The Dispatcher checks the remaining window against estimated
-airtime before starting TX. On expiry the state machine cancels any queued
-response and releases the channel. A positive TX verdict is required
-before reporting an incoming connection as established. AX.25 T1 for an
-outgoing command still starts at that command's TX completion.
+airtime before starting TX. On expiry the state machine cancels a response
+still in the queue. An accepted transmission keeps its callback and
+settles on the radio verdict. A positive TX verdict is required before
+reporting an incoming connection as established. AX.25 T1 for an outgoing
+command still starts at that command's TX completion.
+
+The two stations can observe different setup deadlines. A late UA with
+Final set from the timed-out setup peer triggers an unsolicited DM with
+Final clear. The matching connected peer closes the link on that DM.
+A DM with Final set still needs an outstanding poll in the connected
+state. See [AX.25 2.2, §§ 6.3.5–6.3.6 and Figure C4.5](https://files.tapr.org/tech_docs/AX25/AX25.2.2.pdf).

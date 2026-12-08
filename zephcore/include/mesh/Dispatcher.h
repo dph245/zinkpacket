@@ -349,7 +349,7 @@ public:
   bool ax25TxIdle() const;
   void setAx25LinkRx(void (*callback)(const ax25_frame&)) { ax25_link_rx = callback; }
   bool queueAx25Link(const uint8_t* frame, size_t length, void (*done)(bool, uint32_t) = nullptr, uint32_t lifetime = 0);
-  void cancelAx25LinkTx();
+  bool cancelAx25LinkTx(bool queuedOnly = false);
 
   uint32_t getTotalAirTime() const { return total_air_time; }
   uint32_t getReceiveAirTime() const {return rx_air_time; }

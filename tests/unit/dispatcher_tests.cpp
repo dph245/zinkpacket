@@ -1,5 +1,6 @@
 #include "dispatcher_fixture.h"
 #include <mesh/LbtBackoff.h>
+#include <app/Ax25Link.h>
 #include <zephpacket/ax25.h>
 #include <zephyr/sys/printk.h>
 #include <cstring>
@@ -637,4 +638,119 @@ TEST(dispatch_peer_hold, "UNIT-DISPATCH-029", "A hold for another radio defers T
     d.peer_receiving = false; clock.now += 100; d.loop();
     CHECK(radio.attempts == 1);
     radio.completion = true; d.loop(); CHECK(pool.getFreeCount() == 32);
+}
+
+
+namespace {
+using State = Ax25Link::State;
+
+struct Ax25TestNode : test_support::Fixture {
+	Ax25Link link;
+	Ax25TestNode(unsigned id, ax25_address address);
+};
+Ax25TestNode *nodes[2];
+
+template<unsigned I> bool enqueue(const ax25_frame &frame, bool tracked, uint32_t lifetime)
+{
+	uint8_t bytes[184];
+	size_t size;
+	CHECK(ax25_encode(&frame, bytes, sizeof(bytes), &size) == AX25_OK);
+	return nodes[I]->dispatcher.queueAx25Link(bytes, size, tracked ? +[](bool sent, uint32_t now) {
+		nodes[I]->link.txComplete(sent, now);
+	} : nullptr, lifetime);
+}
+template<unsigned I> bool cancel(bool queuedOnly) {
+	return nodes[I]->dispatcher.cancelAx25LinkTx(queuedOnly);
+}
+template<unsigned I> void receive(const ax25_frame &frame) { nodes[I]->link.receive(frame, nodes[I]->clock.now); }
+
+Ax25TestNode::Ax25TestNode(unsigned id, ax25_address address)
+	: link(id ? enqueue<1> : enqueue<0>, id ? cancel<1> : cancel<0>)
+{
+	nodes[id] = this;
+	dispatcher.window = 3600000;
+	begin(10);
+	CHECK(link.configure(address));
+	dispatcher.setAx25LinkRx(id ? receive<1> : receive<0>);
+}
+
+void checkUaTiming(bool lateRx)
+{
+	const ax25_address first{{'O','N','E'},3,1,false};
+	const ax25_address second{{'T','W','O'},3,2,false};
+	Ax25TestNode a(0, first), b(1, second);
+	b.dispatcher.tx_band = {902000000, 928000000, 10};
+	CHECK(a.link.connect(second));
+	for (const uint32_t start : {100U, 10200U, 20300U}) {
+		a.clock.now = start;
+		a.link.expire(start);
+		a.dispatcher.loop();
+		CHECK(a.radio.active);
+		a.clock.now += 100;
+		a.complete();
+	}
+	CHECK(a.radio.sent.size() == 3 && a.clock.now == 20400);
+	b.radio.airtime = 102;
+	b.clock.now = lateRx ? 20051 : 19991;
+	b.dispatcher.sendPacket(b.packet(), 0);
+	b.dispatcher.loop();
+	b.clock.now += 102;
+	b.complete();
+	b.radio.airtime = 100;
+	b.clock.now = lateRx ? 20460 : 20400;
+	b.radio.incoming.push_back(a.radio.sent.back());
+	b.dispatcher.loop();
+	CHECK(b.link.state() == State::Accepting && b.radio.sent.size() == 1);
+
+	b.clock.now = lateRx ? 30350 : 30290;
+	b.dispatcher.loop();
+	CHECK(b.radio.active && b.radio.sent.size() == 2);
+	ax25_frame response{};
+	CHECK(ax25_decode(b.radio.sent.back().data(), b.radio.sent.back().size(), &response) == AX25_OK);
+	CHECK(response.control.type == AX25_UA);
+	if (lateRx) {
+		a.clock.now = 30400;
+		a.link.expire(a.clock.now);
+		CHECK(a.link.result() == Ax25Link::Result::Timeout);
+		a.clock.now = b.clock.now = 30450;
+		b.complete();
+		a.radio.incoming.push_back(b.radio.sent.back());
+		a.dispatcher.loop();
+		CHECK(a.link.state() == State::Down && b.link.state() == State::Up);
+		CHECK(a.radio.sent.size() == 4);
+		ax25_frame recovery{};
+		CHECK(ax25_decode(a.radio.sent.back().data(), a.radio.sent.back().size(), &recovery) == AX25_OK);
+		CHECK(recovery.control.type == AX25_DM && !recovery.control.poll_final);
+		CHECK(!recovery.addresses[0].address_flag && recovery.addresses[1].address_flag);
+		a.clock.now = b.clock.now = 30550;
+		a.complete();
+		b.radio.incoming.push_back(a.radio.sent.back());
+		b.dispatcher.loop();
+		CHECK(a.link.state() == State::Down && b.link.state() == State::Down);
+		CHECK(a.link.result() == Ax25Link::Result::Timeout);
+		CHECK(b.link.result() == Ax25Link::Result::Released);
+		CHECK(b.radio.sent.size() == 2 && b.dispatcher.ax25TxIdle());
+	} else {
+		a.clock.now = 30390;
+		a.radio.incoming.push_back(b.radio.sent.back());
+		a.dispatcher.loop();
+		CHECK(a.link.state() == State::Up);
+		b.clock.now = 30400;
+		b.link.expire(b.clock.now);
+		CHECK(b.link.state() == State::Accepting && b.link.waitingForTx());
+		CHECK(b.link.nextWake(b.clock.now) == Ax25Link::NoWake);
+		b.clock.now = 30401;
+		b.complete();
+		CHECK(a.link.state() == State::Up && b.link.state() == State::Up);
+		CHECK(a.link.canSendData() && b.link.canSendData() && b.dispatcher.ax25TxIdle());
+	}
+}
+}
+
+TEST(dispatch_late_ua, "UNIT-DISPATCH-AX25-008", "A late UA after the third SABM converges through DM with Final clear") {
+	checkUaTiming(true);
+}
+
+TEST(dispatch_ua_completion, "UNIT-DISPATCH-AX25-009", "The UA response deadline preserves a pending radio completion") {
+	checkUaTiming(false);
 }

@@ -292,8 +292,11 @@ The [data path](ZINKPACKET_SPRINT_9.md) adds one outstanding I frame with
 modulo-8 sequence numbers, RR/RNR/REJ, and a one-frame receive mailbox.
 The same one-shot event wakes the mesh thread at the next T1 or T2 deadline.
 For incoming SABM or DISC, UA is tracked to radio completion. The response
-window is bounded by the local T1 setting. Session changes clear the receive
-mailbox, and WA8DED reports local backpressure in its channel status.
+window limits queued responses. A UA already accepted by the radio keeps its
+completion callback. A late UA after a setup timeout is answered with DM
+with Final clear to recover a peer that already opened the link. Session
+changes clear the receive mailbox. WA8DED reports status 13 when local
+receive backpressure overlaps an open REJ.
 
 The [WA8DED adapter](ZINKPACKET_SPRINT_10.md) can take over the Heltec
 BLE profile's AX.25 UART at an idle boundary. The adapter parses host
