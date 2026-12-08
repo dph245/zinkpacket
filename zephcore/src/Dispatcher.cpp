@@ -337,11 +337,11 @@ bool Dispatcher::handleAx25Rx(const uint8_t* raw, int len) {
   const bool extended = (result == AX25_UNEXPECTED_INFORMATION || result == AX25_TRUNCATED) &&
       ax25_decode_extended(raw, len, &frame) == AX25_OK;
   if (result == AX25_OK || extended) {
+    const bool segmented = ax25_digi_rx && ax25_digi_rx(frame, extended);
     if (ax25_link_rx) {
-      if (!extended) ax25_link_rx(frame);
-    }
-    else if (ax25_rx_callback) ax25_rx_callback(raw, len - 2);
-    digipeatAx25(raw, len, frame);
+      if (!extended && !segmented) ax25_link_rx(frame);
+    } else if (ax25_rx_callback) ax25_rx_callback(raw, len - 2);
+    if (!segmented) digipeatAx25(raw, len, frame);
     const ax25_address& destination = frame.addresses[0];
     const ax25_address& source = frame.addresses[1];
     printk("AX25 RX src=%.*s-%u dst=%.*s-%u via=%u len=%d info_len=%u rssi_dbm=%d snr_q4=%d fcs=ok crc=%02x%02x\n",
@@ -790,7 +790,8 @@ bool Dispatcher::queueAx25(const uint8_t* frame, size_t length) {
 
 // ZEPHCORE: requests and responses use the same validated queue as transparent KISS.
 bool Dispatcher::queueAx25Link(const uint8_t* frame, size_t length, void (*done)(bool, uint32_t), uint32_t lifetime, uint8_t slot) {
-  return ax25_link_rx && slot < AX25_LINK_CONTEXTS && (!done || !ax25_link_tx[slot].packet) &&
+  const bool owned = slot < AX25_LINK_CONTEXTS ? ax25_link_rx != nullptr : ax25_digi_rx != nullptr;
+  return owned && slot < AX25_TX_CONTEXTS && (!done || !ax25_link_tx[slot].packet) &&
       queueAx25Frame(frame, length, done, lifetime, slot);
 }
 
@@ -850,7 +851,7 @@ void Dispatcher::finishAx25LinkTx(Packet* packet, bool sent) {
 // ZEPHCORE: a late Final can supersede a queued retry. An already started
 // transmit keeps its radio lifecycle. A queue deadline preserves its callback.
 bool Dispatcher::cancelAx25LinkTx(bool queuedOnly, uint8_t slot) {
-  if (slot >= AX25_LINK_CONTEXTS) return false;
+  if (slot >= AX25_TX_CONTEXTS) return false;
   auto& tx = ax25_link_tx[slot];
   auto* packet = tx.packet;
   if (!packet) return true;

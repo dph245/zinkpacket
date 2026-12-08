@@ -124,9 +124,15 @@ bool Ax25Link::connect(const Route &outgoing)
 
 bool Ax25Link::disconnect()
 {
-	if (current != State::Up) return false;
+	return disconnect(false, false);
+}
+
+bool Ax25Link::disconnect(bool closeSetup, bool deferWhenFull)
+{
+	if (current != State::Up && !(closeSetup && current == State::Connecting)) return false;
 	cancelQueued();
 	if (!emit(route, AX25_DISC, true, true)) {
+		if (deferWhenFull) return false;
 		finish(State::Down, Result::TxFailed);
 		return false;
 	}
@@ -167,7 +173,7 @@ bool Ax25Link::queueData()
 
 bool Ax25Link::queuePoll()
 {
-	if (!emit(route, localBusy ? AX25_RNR : AX25_RR, true, true)) return false;
+	if (!emit(route, localIsBusy() ? AX25_RNR : AX25_RR, true, true)) return false;
 	queued = Tx::Poll;
 	t1Running = false;
 	return true;
@@ -233,6 +239,10 @@ void Ax25Link::acknowledge(uint8_t nr)
 
 void Ax25Link::receiveInformation(const ax25_frame &frame, uint32_t now)
 {
+	if (receiveHeld) {
+		immediateReply(AX25_RNR, frame.control.poll_final, now);
+		return;
+	}
 	const auto ns = frame.control.send_sequence;
 	const bool poll = frame.control.poll_final;
 	if (ns == vr && !rxAvailable) {
@@ -247,7 +257,7 @@ void Ax25Link::receiveInformation(const ax25_frame &frame, uint32_t now)
 		else scheduleReply(AX25_RR, false, now);
 	} else if (receivedInSequence && nextSequence(ns) == vr) {
 		++duplicateData;
-		immediateReply(localBusy ? AX25_RNR : AX25_RR, poll, now);
+		immediateReply(localIsBusy() ? AX25_RNR : AX25_RR, poll, now);
 	} else if (ns == vr || localBusy) {
 		localBusy = true;
 		immediateReply(AX25_RNR, poll, now);
@@ -261,7 +271,7 @@ void Ax25Link::receiveSupervisory(const ax25_control &control, bool command, uin
 {
 	const bool wasBusy = peerBusy;
 	peerBusy = control.type == AX25_RNR;
-	if (command && control.poll_final) immediateReply(localBusy ? AX25_RNR : AX25_RR, true, now);
+	if (command && control.poll_final) immediateReply(localIsBusy() ? AX25_RNR : AX25_RR, true, now);
 
 	if (peerBusy && queued == Tx::Data) {
 		cancelQueued();
@@ -373,8 +383,9 @@ void Ax25Link::receive(const ax25_frame &frame, uint32_t now)
 		const auto nr = frame.control.receive_sequence;
 		if (type == AX25_DM && !command && (!pf || pollOutstanding)) {
 			finish(State::Down, Result::Released);
-		} else if (type == AX25_I && command && frame.pid_length == 1 && frame.pid[0] == 0xf0 &&
-			   frame.information_length <= MaxInfo && (nr == va || nr == vs)) {
+		} else if (type == AX25_I && command && (nr == va || nr == vs) &&
+			   (receiveHeld || (frame.pid_length == 1 && frame.pid[0] == 0xf0 &&
+					    frame.information_length <= MaxInfo))) {
 			acknowledge(nr);
 			receiveInformation(frame, now);
 		} else if ((type == AX25_RR || type == AX25_RNR || type == AX25_REJ) &&

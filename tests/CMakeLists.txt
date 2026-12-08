@@ -52,7 +52,9 @@ add_executable(zephcore_unit
   unit/companion_serial_tests.cpp
   unit/route_hold_tests.cpp
   unit/ax25_link_tests.cpp
+  unit/ax25_digi_tests.cpp
   ${PRODUCTION}/app/Ax25Link.cpp
+  ${PRODUCTION}/app/Ax25Digi.cpp
   unit/wa8ded_tests.cpp
   ${PRODUCTION}/app/Wa8dedHost.cpp
   unit/chat_contacts_tests.cpp
