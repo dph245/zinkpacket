@@ -380,6 +380,7 @@ target_include_directories(app PRIVATE
 target_sources(app PRIVATE
   src/ContentionTracker.cpp
   src/Dispatcher.cpp
+  lib/ax25/ax25.c
   src/Identity.cpp
   src/Mesh.cpp
   src/Packet.cpp

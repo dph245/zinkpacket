@@ -11,6 +11,11 @@
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(zephcore_dispatcher, CONFIG_ZEPHCORE_LORA_LOG_LEVEL);
 
+// ZEPHCORE: passive AX.25 diagnostics use the console, including in builds
+// without Zephyr logging. The radio adapter already filters LoRa CRC errors.
+#include <zephyr/sys/printk.h>
+#include <zephpacket/ax25.h>
+
 namespace mesh {
 
 #define MIN_TX_BUDGET_AIRTIME_DIV  2      // require at least 1/N of estimated airtime as budget before TX
@@ -283,6 +288,28 @@ bool Dispatcher::tryParsePacket(Packet* pkt, const uint8_t* raw, int len) {
   return true;  // success
 }
 
+// ZEPHCORE: consume AX.25 frames before they reach the MeshCore packet pool.
+static bool logAx25Rx(const uint8_t* raw, int len, float snr, float rssi) {
+  ax25_frame frame;
+  const ax25_result result = ax25_decode(raw, len, &frame);
+  if (result == AX25_OK) {
+    const ax25_address& destination = frame.addresses[0];
+    const ax25_address& source = frame.addresses[1];
+    printk("AX25 RX src=%.*s-%u dst=%.*s-%u via=%u len=%d info_len=%u rssi_dbm=%d snr_q4=%d fcs=ok crc=%02x%02x\n",
+           (int)source.callsign_length, source.callsign, (unsigned)source.ssid,
+           (int)destination.callsign_length, destination.callsign, (unsigned)destination.ssid,
+           (unsigned)(frame.address_count - 2), len, (unsigned)frame.information_length,
+           (int)rssi, (int)(snr * 4.0f), (unsigned)raw[len - 1], (unsigned)raw[len - 2]);
+    return true;
+  }
+  if (result == AX25_BAD_FCS && ax25_has_valid_addresses(raw, len)) {
+    printk("AX25 DROP fcs=bad len=%d crc=%02x%02x\n",
+           len, (unsigned)raw[len - 1], (unsigned)raw[len - 2]);
+    return true;
+  }
+  return false;
+}
+
 void Dispatcher::checkRecv() {
   // ZEPHCORE: drain the whole RX ring per call. The mesh thread wakes on a
   // k_event bit, and several arrivals coalesce into one wake.
@@ -295,6 +322,12 @@ void Dispatcher::checkRecv() {
       int len = _radio->recvRaw(raw, MAX_TRANS_UNIT);
       if (len <= 0) {
         break;  // ring empty
+      }
+      // ZEPHCORE: a shifted AX.25 callsign starts at 0x60 ('0') or higher.
+      // Its first byte cannot be a supported MeshCore version-0 header.
+      if ((raw[0] >> PH_VER_SHIFT) > PAYLOAD_VER_1 &&
+          logAx25Rx(raw, len, _radio->getLastSNR(), _radio->getLastRSSI())) {
+        continue;
       }
       logRxRaw(_radio->getLastSNR(), _radio->getLastRSSI(), raw, len);
 
