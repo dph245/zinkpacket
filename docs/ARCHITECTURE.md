@@ -289,7 +289,9 @@ The input segment acknowledges at mailbox admission. A full mailbox
 advertises RNR. Moving the frame to the output buffer frees the mailbox
 and resumes the input segment with RR. PID and payload bytes are
 preserved, and each segment manages its own sequence numbers and
-recovery. Transparent mode remains the boot default.
+recovery. After a terminal data failure the relay discards the pair's
+buffered data and attempts a bounded DISC exchange on both segments.
+Transparent mode remains the boot default.
 [ADR 0023](adr/0023-ax25-segmented-digipeating.md).
 
 The [AX.25 KISS build](ZINKPACKET_SPRINT_4.md) connects a dedicated UART

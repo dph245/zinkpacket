@@ -29,7 +29,8 @@
   downstream link pair independently, forward I frames in both
   directions and apply backpressure with RNR/RR. Transparent digipeating
   is the boot default.
-  [Sprint 16](../docs/ZINKPACKET_SPRINT_16.md)
+  A terminal data error releases both segments and frees their buffers
+  for a fresh connection. [Sprint 17](../docs/ZINKPACKET_SPRINT_17.md)
 
 - `set radio.txband` configures one regional TX band and airtime limit per
   radio for MeshCore and AX.25. AX.25 is available on radio presets supported

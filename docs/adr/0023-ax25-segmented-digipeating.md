@@ -49,3 +49,13 @@ The input envelope must fit the shared radio TX limit including the
 full VIA chain, PID and FCS. The mailbox is volatile and follows its
 link session. A link-layer acknowledgment confirms acceptance by the
 adjacent segment.
+
+## Sprint 17 amendment
+
+A data-phase timeout or terminal radio failure releases the pair. Keep
+the failed segment's route long enough to attempt DISC on that segment
+as well as on the healthy one. Release the data buffers when closing
+starts. Each segment independently uses the normal DISC poll, UA or
+DM, and T1/N2 rules. A temporarily full shared TX queue can delay
+admission of either DISC by at most T1. The path is available for a new
+SABM once both release operations have completed or timed out.
