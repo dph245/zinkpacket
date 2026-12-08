@@ -56,6 +56,11 @@ inline uint16_t kissEncodeFrame(uint8_t type, const uint8_t* data, uint16_t len,
 template<size_t Capacity>
 class KissDecoder {
 public:
+  void reset() {
+    state = State::Wait;
+    length = 0;
+  }
+
   size_t push(uint8_t byte) {
     if (byte == KISS_FEND) {
       size_t complete = state == State::Data ? length : 0;

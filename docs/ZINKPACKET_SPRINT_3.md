@@ -34,7 +34,8 @@ hängt von eingestellter Leistung, Verlusten und Antenne ab. [Bundesnetzagentur 
 
 ```bash
 west build --pristine --sysbuild -b heltec_wifi_lora32_v3/esp32s3/procpu zephcore -- \
-  '-DEXTRA_CONF_FILE=boards/common/serial_companion.conf;boards/common/no_wifi_companion.conf'
+  '-DEXTRA_CONF_FILE=boards/common/serial_companion.conf;boards/common/no_wifi_companion.conf' \
+  -Dzephcore_CONFIG_BT=y
 ```
 
 Dieses Profil nutzt BLE und den vorhandenen binärfähigen UART-Companion

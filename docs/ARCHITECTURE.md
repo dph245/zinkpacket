@@ -268,6 +268,10 @@ to the same Dispatcher. It accepts KISS port 0 Data and sends accepted
 AX.25 receptions back to the host without their on-air FCS. MeshCore
 continues on its existing BLE Companion link.
 
+The [Heltec Wi-Fi profile](ZINKPACKET_SPRINT_5.md) exposes the same KISS
+implementation on a separate TCP port. It has its own connection and
+byte buffers. The mesh thread continues to own AX.25 and radio scheduling.
+
 The Dispatcher runs a tight loop:
 
 ```
