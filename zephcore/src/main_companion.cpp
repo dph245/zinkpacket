@@ -84,6 +84,7 @@ BUILD_ASSERT(CONFIG_ZEPHCORE_AX25_KISS_TCP_PORT != CONFIG_ZEPHCORE_TCP_PORT,
 #endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_AX25_LINK)
 #include <app/Ax25Link.h>
+#include <app/Ax25Digi.h>
 static void process_ax25_timer();
 static bool ax25_link_cli(const char *line, char *reply);
 #endif
@@ -973,6 +974,45 @@ static Ax25Links ax25_links([](uint8_t slot, const ax25_frame &frame, bool track
 		companion_mesh.queueAx25Link(bytes, length, tracked ? callbacks[slot] : nullptr, lifetime, slot);
 }, [](uint8_t slot, bool queuedOnly) { return companion_mesh.cancelAx25LinkTx(queuedOnly, slot); });
 
+template<uint8_t Segment>
+static void ax25_digi_completed(bool sent, uint32_t now);
+
+namespace {
+bool ax25_digi_intelligent;
+extern Ax25Digi ax25_digi;
+Ax25Digi ax25_digi([](uint8_t segment, const ax25_frame &frame, bool tracked, uint32_t lifetime) {
+	static constexpr void (*callbacks[])(bool, uint32_t) = {
+		ax25_digi_completed<0>, ax25_digi_completed<1>,
+	};
+	auto routed = frame;
+	ax25_digi.addPath(segment, routed);
+	uint8_t bytes[MAX_PACKET_PAYLOAD];
+	size_t length;
+	return ax25_encode(&routed, bytes, sizeof(bytes), &length) == AX25_OK &&
+		companion_mesh.queueAx25Link(bytes, length, tracked ? callbacks[segment] : nullptr,
+					    lifetime, AX25_LINK_CONTEXTS + segment);
+}, [](uint8_t segment, bool queuedOnly) {
+	return companion_mesh.cancelAx25LinkTx(queuedOnly, AX25_LINK_CONTEXTS + segment);
+});
+} // namespace
+
+template<uint8_t Segment>
+static void ax25_digi_completed(bool sent, uint32_t now)
+{
+	ax25_digi.txComplete(Segment, sent, now);
+	update_ax25_timer();
+}
+
+static bool receive_ax25_digi(const ax25_frame &frame, bool extended)
+{
+	const char *call = companion_mesh.prefs.ax25_digi_call;
+	ax25_address address{};
+	parse_ax25_address(call, call + strlen(call), address);
+	const bool owned = ax25_digi.receive(frame, address, extended, k_uptime_get_32());
+	if (owned) update_ax25_timer();
+	return owned;
+}
+
 static bool configure_ax25_link(const ax25_address &address);
 #if IS_ENABLED(CONFIG_ZEPHCORE_WA8DED)
 static bool ax25_uart_wa8ded;
@@ -984,7 +1024,8 @@ static void update_ax25_timer()
 #if IS_ENABLED(CONFIG_ZEPHCORE_WA8DED)
 	if (ax25_uart_wa8ded) wa8ded.observeLinks();
 #endif
-	const auto delay = ax25_links.nextWake(k_uptime_get_32());
+	const auto now = k_uptime_get_32();
+	const auto delay = MIN(ax25_links.nextWake(now), ax25_digi.nextWake(now));
 	if (delay != Ax25Link::NoWake) {
 		k_timer_start(&ax25_timer, K_MSEC(MAX(delay, 1U)), K_NO_WAIT);
 	} else {
@@ -1064,7 +1105,9 @@ static void ax25_link_completed(bool sent, uint32_t now)
 
 static void process_ax25_timer()
 {
-	ax25_links.expire(k_uptime_get_32());
+	const auto now = k_uptime_get_32();
+	ax25_links.expire(now);
+	ax25_digi.expire(now);
 	update_ax25_timer();
 }
 
@@ -1081,6 +1124,37 @@ static bool ax25_link_cli(const char *line, char *reply)
 #if IS_ENABLED(CONFIG_ZEPHCORE_WA8DED)
 	if (ax25_uart_cli(line, reply)) return true;
 #endif
+	if (strcmp(line, "get ax25.digi.mode") == 0) {
+		strcpy(reply, ax25_digi_intelligent ? "> intelligent" : "> transparent");
+		return true;
+	}
+	if (strcmp(line, "get ax25.digi.link") == 0) {
+		static const char *const states[] = {"down", "connecting", "up", "disconnecting", "accepting", "releasing"};
+		snprintf(reply, CLI_REPLY_SIZE, "active=%u up=%s down=%s attempts=%u",
+			 (unsigned)ax25_digi.active(), states[(unsigned)ax25_digi.up().state()],
+			 states[(unsigned)ax25_digi.down().state()], ax25_digi.down().attempts());
+		return true;
+	}
+	constexpr char setDigiMode[] = "set ax25.digi.mode ";
+	if (strncmp(line, setDigiMode, sizeof(setDigiMode) - 1) == 0) {
+		const char *mode = line + sizeof(setDigiMode) - 1;
+		bool intelligent = strcmp(mode, "intelligent") == 0;
+		if (!intelligent && strcmp(mode, "transparent") != 0) {
+			strcpy(reply, "Usage: set ax25.digi.mode transparent|intelligent");
+		} else if (ax25_digi.active() && intelligent != ax25_digi_intelligent) {
+			strcpy(reply, "Error: segmented AX25 link active");
+		} else {
+			ax25_digi_intelligent = intelligent;
+			companion_mesh.setAx25DigiRx(intelligent ? receive_ax25_digi : nullptr);
+			strcpy(reply, "OK");
+		}
+		return true;
+	}
+	if (ax25_digi.active() && strncmp(line, "set ax25.digi ", 14) == 0) {
+		strcpy(reply, "Error: segmented AX25 link active");
+		return true;
+	}
+
 	// Link-specific CLI verbs accept a slot immediately after the verb.
 	unsigned slot = 0;
 	const char *arg = nullptr;

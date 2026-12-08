@@ -22,6 +22,7 @@ public:
 	bool connect(const char *route);
 	size_t maxTxInfo() const;
 	bool disconnect();
+	void holdReceive() { receiveHeld = true; }
 	bool sendData(const uint8_t *data, size_t length);
 	bool readData(uint8_t *data, size_t capacity, size_t &length, bool &more, uint32_t now);
 	void receive(const ax25_frame &frame, uint32_t now);
@@ -44,7 +45,7 @@ public:
 	bool hasRxData() const { return rxAvailable; }
 	unsigned dataRetries() const { return recoveryCount; }
 	bool peerIsBusy() const { return peerBusy; }
-	bool localIsBusy() const { return localBusy; }
+	bool localIsBusy() const { return localBusy || receiveHeld; }
 	bool rejectPending() const { return rejectSent; }
 	unsigned txSequence() const { return vs; }
 	unsigned txAcknowledged() const { return va; }
@@ -58,6 +59,7 @@ public:
 
 private:
 	friend class Ax25Links;
+	friend class Ax25Digi;
 	enum class Tx { None, Control, Data, Poll, Answer };
 	struct Route {
 		ax25_address destination{};
@@ -69,6 +71,7 @@ private:
 	bool accepts(const ax25_frame &frame) const;
 	bool matchesRoute(const ax25_frame &frame) const;
 	bool connect(const Route &outgoing);
+	bool disconnect(bool closeSetup, bool deferWhenFull);
 	bool emit(const Route &to, ax25_frame_type type, bool command, bool pf, uint32_t lifetime = 0);
 	void beginAnswer(State state, const ax25_frame &frame, uint32_t now);
 	void tryAnswer(uint32_t now);
@@ -97,7 +100,7 @@ private:
 	uint8_t vs = 0, va = 0, vr = 0;
 	uint8_t recoveryCount = 0;
 	bool pollOutstanding = false, peerBusy = false, localBusy = false, rejectSent = false;
-	bool receivedInSequence = false;
+	bool receivedInSequence = false, receiveHeld = false;
 	bool replyPending = false, replyFinal = false;
 	ax25_frame_type replyType = AX25_RR;
 	uint32_t t2Started = 0, answerStarted = 0;

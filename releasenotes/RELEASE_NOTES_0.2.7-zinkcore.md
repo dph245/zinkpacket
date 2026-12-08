@@ -24,6 +24,12 @@
 
 ## Radio
 
+- ZInkPacket Companion AX.25 profiles can select intelligent digipeating
+  with `set ax25.digi.mode intelligent`. It can open one upstream and
+  downstream link pair independently and signals receive busy on both
+  segments. Transparent digipeating is the boot default.
+  [Sprint 15](../docs/ZINKPACKET_SPRINT_15.md)
+
 - `set radio.txband` configures one regional TX band and airtime limit per
   radio for MeshCore and AX.25. AX.25 is available on radio presets supported
   by the hardware. The optional TX band is off by default.

@@ -395,6 +395,18 @@ must fit within it.
 Use the local CLI. The setting is saved immediately in `prefs.json` and
 applies to valid AX.25 I, S and U frames with the configured callsign and SSID as their
 first unused VIA address. On Forwarders use `ax25.digi.a` and `ax25.digi.b`.
+
+A Companion with the AX.25 link capability also has these local commands.
+
+| Command | Behavior |
+| --- | --- |
+| `get ax25.digi.mode` | Shows `transparent` or `intelligent`. |
+| `set ax25.digi.mode transparent\|intelligent` | Selects the runtime mode. At boot it is `transparent`. Set the relay callsign with `set ax25.digi CALL[-SSID]`. |
+| `get ax25.digi.link` | Shows whether a segmented pair is active, both segment states and completed downstream command attempts. |
+
+Intelligent mode handles one segmented modulo-8 link pair and advertises
+receive busy in both directions. The mode and relay callsign can be
+changed once the pair is down. UI frames still use transparent forwarding.
 KISS hosts can supply the VIA path when originating AX.25 frames. The
 existing AX.25 TX size limit applies.
 

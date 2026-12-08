@@ -261,7 +261,8 @@ class Dispatcher {
     Ax25TxDone done;
     uint32_t enqueued, lifetime;
   };
-  Ax25LinkTx ax25_link_tx[AX25_LINK_CONTEXTS]{};
+  Ax25LinkTx ax25_link_tx[AX25_TX_CONTEXTS]{};
+  bool (*ax25_digi_rx)(const ax25_frame&, bool) = nullptr;  // ZEPHCORE: optional segment owner
   Ax25LinkTx* findAx25LinkTx(Packet* packet);
   bool queueAx25Frame(const uint8_t* frame, size_t length, void (*done)(bool, uint32_t), uint32_t lifetime = 0, uint8_t slot = 0);
   // ZEPHCORE: submit an already decoded frame, optionally marking a VIA address.
@@ -357,6 +358,7 @@ public:
   void setAx25RxCallback(void (*callback)(const uint8_t*, size_t)) { ax25_rx_callback = callback; }
   // ZEPHCORE: change AX.25 owner only when no AX.25 transmit is queued or in flight.
   bool ax25TxIdle() const;
+  void setAx25DigiRx(bool (*callback)(const ax25_frame&, bool)) { ax25_digi_rx = callback; }  // ZEPHCORE
   void setAx25LinkRx(void (*callback)(const ax25_frame&)) { ax25_link_rx = callback; }
   bool queueAx25Link(const uint8_t* frame, size_t length, void (*done)(bool, uint32_t) = nullptr, uint32_t lifetime = 0, uint8_t slot = 0);
   bool cancelAx25LinkTx(bool queuedOnly = false, uint8_t slot = 0);

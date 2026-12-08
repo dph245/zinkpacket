@@ -26,3 +26,4 @@ restructure; most describe decisions taken earlier. The system view is in [../DE
 | [0020](0020-ax25-ui-digipeating.md) | Explicit AX.25 UI digipeating through the shared Dispatcher |
 | [0021](0021-ax25-connected-digipeating.md) | Transparent AX.25 I/S/U forwarding and explicit endpoint paths |
 | [0022](0022-ax25-link-contexts.md) | Four bounded AX.25 link contexts on the mesh thread |
+| [0023](0023-ax25-segmented-digipeating.md) | Optional independent AX.25 upstream and downstream segments |
