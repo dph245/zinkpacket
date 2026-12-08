@@ -127,7 +127,7 @@ TEST(dispatch_shared_tx, "UNIT-DISPATCH-AX25-002", "MeshCore and AX.25 share ord
     f.dispatcher.window = 10000;
     f.begin(10);
     f.dispatcher.sendPacket(f.packet(PAYLOAD_TYPE_RAW_CUSTOM, ROUTE_TYPE_DIRECT), 0);
-    CHECK(f.dispatcher.queueAx25Ui(ax25Ui, sizeof(ax25Ui)));
+    CHECK(f.dispatcher.queueAx25(ax25Ui, sizeof(ax25Ui)));
     f.dispatcher.sendPacket(f.packet(PAYLOAD_TYPE_CONTROL, ROUTE_TYPE_DIRECT), 0);
     f.dispatcher.loop();
     CHECK(f.radio.sent == std::vector<std::vector<uint8_t>>({{0x3e, 0, 0xaa}}));
@@ -160,9 +160,9 @@ TEST(dispatch_shared_tx, "UNIT-DISPATCH-AX25-002", "MeshCore and AX.25 share ord
 TEST(dispatch_ax25_cad, "UNIT-DISPATCH-AX25-003", "AX.25 retries CAD, charges uncertain TX, and rejects a retune") {
     Fixture f;
     f.begin();
-    CHECK(!f.dispatcher.queueAx25Ui(ax25Ui, sizeof(ax25Ui)));
+    CHECK(!f.dispatcher.queueAx25(ax25Ui, sizeof(ax25Ui)));
     f.dispatcher.srd_band = true;
-    CHECK(f.dispatcher.queueAx25Ui(ax25Ui, sizeof(ax25Ui)));
+    CHECK(f.dispatcher.queueAx25(ax25Ui, sizeof(ax25Ui)));
     f.dispatcher.srd_band = false;
     f.dispatcher.loop();
     CHECK(f.radio.attempts == 0 && f.pool.getFreeCount() == 32);
@@ -170,7 +170,7 @@ TEST(dispatch_ax25_cad, "UNIT-DISPATCH-AX25-003", "AX.25 retries CAD, charges un
     f.dispatcher.srd_band = true;
     f.dispatcher.ceiling = 1;
     f.radio.accept = false;
-    CHECK(f.dispatcher.queueAx25Ui(ax25Ui, sizeof(ax25Ui)));
+    CHECK(f.dispatcher.queueAx25(ax25Ui, sizeof(ax25Ui)));
     f.dispatcher.loop();
     f.clock.now = 200;
     f.dispatcher.loop();
@@ -187,6 +187,11 @@ TEST(dispatch_ax25_cad, "UNIT-DISPATCH-AX25-003", "AX.25 retries CAD, charges un
 TEST(dispatch_ax25_rx, "UNIT-DISPATCH-AX25-001", "AX.25 RX and bad FCS stay outside the MeshCore path") {
     Fixture f; f.begin();
     consoleLog.clear();
+    static std::vector<std::vector<uint8_t>> ax25Bodies;
+    ax25Bodies.clear();
+    f.dispatcher.setAx25RxCallback([](const uint8_t* body, size_t length) {
+        ax25Bodies.emplace_back(body, body + length);
+    });
 
     // Independent reference-sender fixture A01, including the low-byte-first FCS.
     const std::vector<uint8_t> good = {
@@ -210,6 +215,7 @@ TEST(dispatch_ax25_rx, "UNIT-DISPATCH-AX25-001", "AX.25 RX and bad FCS stay outs
           std::memcmp(f.dispatcher.received[1].payload, "M2", 2) == 0);
     CHECK(f.dispatcher.getNumRecvDirect() == 2 && f.dispatcher.getReceiveAirTime() == 200);
     CHECK(f.pool.getFreeCount() == 32 && f.radio.attempts == 0);
+    CHECK(ax25Bodies == std::vector<std::vector<uint8_t>>{std::vector<uint8_t>(good.begin(), good.end() - 2)});
     CHECK(consoleLog == "AX25 RX src=ZPTEST-0 dst=ZPRX-0 via=0 len=29 info_len=11 rssi_dbm=-90 "
                         "snr_q4=-9 fcs=ok crc=aeb1\nAX25 DROP fcs=bad len=29 crc=afb1\n");
 }

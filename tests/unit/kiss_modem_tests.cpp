@@ -1,4 +1,5 @@
 #include "dispatcher_fixture.h"
+#include <app/Ax25Kiss.h>
 #include <app/KissModem.h>
 #include <deque>
 #include <vector>
@@ -23,7 +24,8 @@ struct HostStream : Stream {
     }
     int peek() override { return in.empty() ? -1 : in.front(); }
     size_t write(uint8_t c) override { out.push_back(c); return 1; }
-    int availableForWrite() override { return 4096; }
+    int room = 4096;
+    int availableForWrite() override { return room; }
 };
 struct ZeroRng : mesh::RNG {
     void random(uint8_t *dest, size_t sz) override { memset(dest, 0, sz); }
@@ -129,6 +131,49 @@ TEST(kiss_framing_round_trip, "UNIT-KISS-001",
     out = frames(m.host.out);
     CHECK(out.size() == 1);
     CHECK(out[0][0] == KISS_CMD_SETHARDWARE && out[0][1] == HW_RESP(HW_CMD_PING));
+}
+
+TEST(ax25_kiss_round_trip, "UNIT-KISS-AX25-001",
+     "AX.25 KISS preserves reserved bytes and places FCS only on the radio side") {
+    test_support::Fixture f;
+    f.dispatcher.srd_band = true;
+    f.begin();
+    HostStream host;
+    Ax25Kiss kiss(host, f.dispatcher);
+    const std::vector<uint8_t> body = {
+        0xb4, 0xa0, 0xa4, 0xb0, 0x40, 0x40, 0xe0, 0xb4, 0xa0, 0xa8, 0x8a, 0xa6, 0xa8, 0x61,
+        0x03, 0xf0, KISS_FEND, 0x00, KISS_FESC, 0xff,
+    };
+    auto expected = body;
+    expected.insert(expected.end(), {0x88, 0x40});
+    const auto wire = escaped(KISS_CMD_DATA, body);
+
+    host.in = {'b', 'o', 'o', 't', KISS_FEND, 0, KISS_FESC, 0x11};
+    host.in.insert(host.in.end(), {KISS_FEND, 0});
+    host.in.insert(host.in.end(), MAX_PACKET_PAYLOAD, 0x55);
+    const auto wrongPort = escaped(0x10, body);
+    host.in.insert(host.in.end(), wrongPort.begin(), wrongPort.end());
+    host.in.insert(host.in.end(), wire.begin(), wire.end() - 1);
+    kiss.poll();
+    f.dispatcher.loop();
+    CHECK(f.radio.attempts == 0);
+
+    host.in.push_back(KISS_FEND);
+    kiss.poll();
+    f.dispatcher.loop();
+    CHECK(f.radio.sent == std::vector<std::vector<uint8_t>>{expected});
+
+    host.room = wire.size() - 1;
+    kiss.onPacket(body.data(), body.size());
+    CHECK(host.out.empty());
+    host.room = wire.size();
+    kiss.onPacket(body.data(), body.size());
+    CHECK(host.out == wire);
+    char stats[128];
+    kiss.formatStats(stats, sizeof(stats));
+    CHECK(std::string(stats) == "tx_queued=1 tx_rejected=0 tx_sent=0 rx_forwarded=1 rx_dropped=1");
+    f.complete();
+    f.dispatcher.loop();
 }
 
 TEST(kiss_lbt_refusal_back_to_csma, "UNIT-KISS-002",

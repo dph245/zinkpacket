@@ -263,6 +263,11 @@ frames. AX.25 is passed to the existing LoRa send call with its own FCS.
 Both protocols share the TX lifecycle, estimated airtime accounting and
 Companion pacing in the supported SRD band. See [Sprint 3](ZINKPACKET_SPRINT_3.md).
 
+The [AX.25 KISS build](ZINKPACKET_SPRINT_4.md) connects a dedicated UART
+to the same Dispatcher. It accepts KISS port 0 Data and sends accepted
+AX.25 receptions back to the host without their on-air FCS. MeshCore
+continues on its existing BLE Companion link.
+
 The Dispatcher runs a tight loop:
 
 ```

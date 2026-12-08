@@ -307,17 +307,19 @@ bool Dispatcher::tryParsePacket(Packet* pkt, const uint8_t* raw, int len) {
 }
 
 // ZEPHCORE: consume AX.25 frames before they reach the MeshCore packet pool.
-static bool logAx25Rx(const uint8_t* raw, int len, float snr, float rssi) {
+bool Dispatcher::handleAx25Rx(const uint8_t* raw, int len) {
   ax25_frame frame;
   const ax25_result result = ax25_decode(raw, len, &frame);
   if (result == AX25_OK) {
+    if (ax25_rx_callback) ax25_rx_callback(raw, len - 2);
     const ax25_address& destination = frame.addresses[0];
     const ax25_address& source = frame.addresses[1];
     printk("AX25 RX src=%.*s-%u dst=%.*s-%u via=%u len=%d info_len=%u rssi_dbm=%d snr_q4=%d fcs=ok crc=%02x%02x\n",
            (int)source.callsign_length, source.callsign, (unsigned)source.ssid,
            (int)destination.callsign_length, destination.callsign, (unsigned)destination.ssid,
            (unsigned)(frame.address_count - 2), len, (unsigned)frame.information_length,
-           (int)rssi, (int)(snr * 4.0f), (unsigned)raw[len - 1], (unsigned)raw[len - 2]);
+           (int)_radio->getLastRSSI(), (int)(_radio->getLastSNR() * 4.0f),
+           (unsigned)raw[len - 1], (unsigned)raw[len - 2]);
     return true;
   }
   if (result == AX25_BAD_FCS && ax25_has_valid_addresses(raw, len)) {
@@ -343,8 +345,7 @@ void Dispatcher::checkRecv() {
       }
       // ZEPHCORE: a shifted AX.25 callsign starts at 0x60 ('0') or higher.
       // Its first byte cannot be a supported MeshCore version-0 header.
-      if ((raw[0] >> PH_VER_SHIFT) > PAYLOAD_VER_1 &&
-          logAx25Rx(raw, len, _radio->getLastSNR(), _radio->getLastRSSI())) {
+      if ((raw[0] >> PH_VER_SHIFT) > PAYLOAD_VER_1 && handleAx25Rx(raw, len)) {
         continue;
       }
       logRxRaw(_radio->getLastSNR(), _radio->getLastRSSI(), raw, len);
@@ -745,10 +746,10 @@ void Dispatcher::sendPacket(Packet* packet, uint8_t priority, uint32_t delay_mil
 }
 
 // ZEPHCORE: queue the already encoded frame without a MeshCore header.
-bool Dispatcher::queueAx25Ui(const uint8_t* frame, size_t length) {
+bool Dispatcher::queueAx25(const uint8_t* frame, size_t length) {
   ax25_frame decoded;
   if (!isSrdTxBand() || length > MAX_PACKET_PAYLOAD ||
-      ax25_decode(frame, length, &decoded) != AX25_OK || decoded.control.type != AX25_UI) {
+      ax25_decode(frame, length, &decoded) != AX25_OK) {
     return false;
   }
   const uint32_t airtime = _radio->getEstAirtimeFor(length);

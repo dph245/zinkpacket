@@ -83,6 +83,7 @@ add_executable(zephcore_unit
   ${PRODUCTION}/helpers/ui/eink_font.c
   ${PRODUCTION}/helpers/ui/display_charset.c
   ${PRODUCTION}/app/KissModem.cpp
+  ${PRODUCTION}/app/Ax25Kiss.cpp
   ${PRODUCTION}/adapters/sensors/ZephyrEnvSensors.cpp
 )
 set_property(SOURCE ${PRODUCTION}/helpers/ui-button/eink_status.c APPEND PROPERTY

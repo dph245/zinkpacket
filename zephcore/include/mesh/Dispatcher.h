@@ -247,6 +247,7 @@ class Dispatcher {
   void* _tx_queued_user_data;
   wake_callback_t _wake_cb;
   void* _wake_user_data;
+  void (*ax25_rx_callback)(const uint8_t*, size_t) = nullptr;
 
   void processRecvPacket(Packet* pkt);
   void updateTxBudget();
@@ -325,7 +326,9 @@ public:
   Packet* obtainNewPacket();
   void releasePacket(Packet* packet);
   void sendPacket(Packet* packet, uint8_t priority, uint32_t delay_millis=0);
-  bool queueAx25Ui(const uint8_t* frame, size_t length);
+  bool queueAx25(const uint8_t* frame, size_t length);
+  // Called on the mesh thread with a validated frame, without the AX.25 FCS.
+  void setAx25RxCallback(void (*callback)(const uint8_t*, size_t)) { ax25_rx_callback = callback; }
 
   uint32_t getTotalAirTime() const { return total_air_time; }
   uint32_t getReceiveAirTime() const {return rx_air_time; }
@@ -379,6 +382,7 @@ private:
   void holdTxUntil(uint32_t t) { next_tx_time = t; tx_hold = true; }
   void noteTxAttempt(const Packet* pkt, const char* outcome, uint32_t retry_ms);
   void checkRecv();
+  bool handleAx25Rx(const uint8_t* raw, int len);
   void checkSend();
 };
 

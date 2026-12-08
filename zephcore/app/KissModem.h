@@ -6,10 +6,7 @@
 #include <mesh/Mesh.h>  // ZEPHCORE: was <Mesh.h>
 #include <helpers/SensorManager.h>
 
-#define KISS_FEND  0xC0
-#define KISS_FESC  0xDB
-#define KISS_TFEND 0xDC
-#define KISS_TFESC 0xDD
+#include "KissFraming.h"
 
 #define KISS_MAX_FRAME_SIZE  512
 #define KISS_MAX_PACKET_SIZE 255
@@ -203,8 +200,6 @@ class KissModem {
   uint8_t _tx_done_result;
   uint8_t _tx_hw_payload[KISS_HW_MAX_PAYLOAD_SIZE];
 
-  static uint16_t appendEscapedByte(uint8_t* dest, uint16_t idx, uint16_t max_len, uint8_t b);
-  static uint16_t encodeFrame(uint8_t type, const uint8_t* data, uint16_t len, uint8_t* dest, uint16_t max_len);
   void resetOutputQueue();
   void popTxFrame();
   bool tryFlushFrames();

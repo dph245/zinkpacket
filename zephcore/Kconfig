@@ -254,6 +254,14 @@ config ZEPHCORE_COMPANION_SERIAL
 	  On by default for a board without Bluetooth that names the chosen node
 	  (the LoRa-E5 mini): the UART is then its only companion link.
 
+config ZEPHCORE_AX25_KISS
+	bool "Use a dedicated UART for AX.25 KISS alongside BLE Companion"
+	depends on ZEPHCORE_ROLE_COMPANION && BT && UART_INTERRUPT_DRIVEN
+	depends on !ZEPHCORE_COMPANION_SERIAL && !ZEPHCORE_COMPANION_USB
+	help
+	  A binary-only port for port 0 Data frames, using the shared LoRa
+	  dispatcher. The UART must be separate from the console and shell.
+
 if ZEPHCORE_ROLE_REPEATER || ZEPHCORE_ROLE_ROOM_SERVER || ZEPHCORE_ROLE_FORWARDER
 
 config ZEPHCORE_REPEATER_UPLINK
