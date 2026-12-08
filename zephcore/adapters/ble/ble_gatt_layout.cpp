@@ -25,8 +25,9 @@ LOG_MODULE_DECLARE(zephcore_ble, CONFIG_ZEPHCORE_BLE_LOG_LEVEL);
 
 /* Bump when static BT_GATT_SERVICE_DEFINE layout or registration order changes.
  * 1 = pre-2cf4b97 (dfu_svc before secure_nus_svc)
- * 2 = secure_nus_svc_dfu after secure_nus_svc (+ packet/revision chars) */
-#define ZEPHCORE_GATT_LAYOUT_VERSION 2
+ * 2 = secure_nus_svc_dfu after secure_nus_svc (+ packet/revision chars)
+ * 3 adds the AX.25 KISS service on builds that enable it. */
+#define ZEPHCORE_GATT_LAYOUT_VERSION (IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS_BLE) ? 3 : 2)
 
 /* Delay before sending Service Changed after L2 security is established.
  * On a fresh pairing, pairing_complete() fires within this window and marks the

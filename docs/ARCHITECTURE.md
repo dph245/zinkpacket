@@ -268,6 +268,10 @@ to the same Dispatcher. It accepts KISS port 0 Data and sends accepted
 AX.25 receptions back to the host without their on-air FCS. MeshCore
 continues on its existing BLE Companion link.
 
+The Heltec BLE profile also offers [KISS as a separate GATT service](ZINKPACKET_SPRINT_7.md).
+The KISS BLE and UART inputs keep independent decoders and queue into the
+same radio dispatcher. Valid AX.25 receptions are delivered to both.
+
 The [Heltec Wi-Fi profile](ZINKPACKET_SPRINT_5.md) exposes the same KISS
 implementation on a separate TCP port. It has its own connection and
 byte buffers. The mesh thread continues to own AX.25 and radio scheduling.

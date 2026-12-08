@@ -262,6 +262,14 @@ config ZEPHCORE_AX25_KISS
 	  A binary-only port for port 0 Data frames, using the shared LoRa
 	  dispatcher. The UART must be separate from the console and shell.
 
+config ZEPHCORE_AX25_KISS_BLE
+	bool "AX.25 KISS on a separate BLE GATT service"
+	depends on ZEPHCORE_AX25_KISS && BT_PERIPHERAL && !ZEPHCORE_COMPANION_WIFI
+	depends on BT_MAX_CONN = 1
+	help
+	  A separate KISS byte stream on the authenticated Companion link,
+	  alongside MeshCore NUS and the dedicated UART KISS port.
+
 config ZEPHCORE_AX25_KISS_TCP
 	bool "AX.25 KISS on a separate TCP port"
 	depends on ZEPHCORE_COMPANION_WIFI && !BT
