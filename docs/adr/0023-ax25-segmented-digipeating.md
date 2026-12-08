@@ -32,3 +32,20 @@ endpoint contexts. UI traffic and other paths can still use transparent
 digipeating. Both modes use the existing packet pool, CAD and airtime
 accounting. The mode is a runtime setting and returns to transparent
 after restart.
+
+## Sprint 16 amendment
+
+Start forwarding after both segments are up. The ingress link owns
+one receive mailbox and advances V(R) only after copying the PID and
+information into it. The egress link has one outstanding I frame with
+its own sequence number. Transfer ownership from the mailbox only
+after the egress link accepts the frame. It keeps the copy until its
+own peer acknowledges it. Reuse the two buffers per direction from
+the existing link state machines.
+
+A mailbox that stays full advertises RNR at the current V(R). Releasing
+the mailbox clears busy with RR. A duplicate cannot reenter the mailbox.
+The input envelope must fit the shared radio TX limit including the
+full VIA chain, PID and FCS. The mailbox is volatile and follows its
+link session. A link-layer acknowledgment confirms acceptance by the
+adjacent segment.

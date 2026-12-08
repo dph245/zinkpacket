@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MIT */
 #include "Ax25Digi.h"
 
+#include <mesh/MeshCore.h>
+
 #include <string.h>
 
 namespace {
@@ -63,6 +65,10 @@ bool Ax25Digi::receive(const ax25_frame &frame, const ax25_address &digi, bool e
 	}
 	if (segment == Unmatched) return false;
 	if (extended) return inUse;
+	// Both segments transmit the full address chain with the same PID and data.
+	if (frame.control.type == AX25_I &&
+	    AX25_MIN_FRAME_SIZE + viaCount * (AX25_CALLSIGN_SIZE + 1) +
+	    frame.pid_length + frame.information_length > MAX_PACKET_PAYLOAD) return true;
 	auto direct = frame;
 	direct.address_count = 2;
 	(segment == Upstream ? upstream : downstream).receive(direct, now);
@@ -97,6 +103,25 @@ void Ax25Digi::advance(uint32_t now)
 	if (upstream.state() == State::Down && downstream.state() == State::Down) {
 		inUse = closePending = false;
 	}
+	const bool ready = upstream.state() == State::Up && downstream.state() == State::Up;
+	const auto mode = ready ? Ax25Link::ReceiveMode::Forward : Ax25Link::ReceiveMode::Held;
+	upstream.setReceiveMode(mode, now);
+	downstream.setReceiveMode(mode, now);
+	forwardPending = false;
+	if (ready) {
+		const bool forwardBlocked = forward(upstream, downstream, now);
+		const bool reverseBlocked = forward(downstream, upstream, now);
+		forwardPending = forwardBlocked || reverseBlocked;
+		forwardAttempted = now;
+	}
+}
+
+bool Ax25Digi::forward(Ax25Link &rx, Ax25Link &tx, uint32_t now)
+{
+	if (!rx.hasRxData() || !tx.canSendData()) return false;
+	if (!tx.sendInformation(rx.rxData, rx.rxLength, rx.rxPid, rx.rxPidLength)) return true;
+	rx.releaseReceive(now);
+	return false;
 }
 
 void Ax25Digi::close(Ax25Link &link, uint32_t now)
@@ -125,8 +150,8 @@ uint32_t Ax25Digi::nextWake(uint32_t now) const
 {
 	const auto first = upstream.nextWake(now), second = downstream.nextWake(now);
 	const auto linkWake = first < second ? first : second;
-	if (!closePending) return linkWake;
-	const auto waited = now - closeAttempted;
+	if (!closePending && !forwardPending) return linkWake;
+	const auto waited = now - (closePending ? closeAttempted : forwardAttempted);
 	const auto retry = waited < Ax25Link::T2Ms ? Ax25Link::T2Ms - waited : 0;
 	return retry < linkWake ? retry : linkWake;
 }

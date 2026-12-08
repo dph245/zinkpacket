@@ -2,6 +2,7 @@
 #include "test.h"
 #include <app/Ax25Digi.h>
 #include <cstring>
+#include <mesh/MeshCore.h>
 
 namespace {
 using State = Ax25Link::State;
@@ -40,16 +41,22 @@ struct Fixture {
 		ax25_frame frame;
 		uint8_t segment;
 		bool tracked;
+		std::vector<uint8_t> information;
 	};
 	std::vector<Packet> sent;
 	bool accept = true;
+	bool acceptInformation = true;
 	static Fixture *current;
 	Ax25Digi digi{
 		[](uint8_t segment, const ax25_frame &frame, bool tracked, uint32_t) {
-			if (!current->accept) return false;
+			if (!current->accept || (!current->acceptInformation && frame.control.type == AX25_I)) return false;
 			auto routed = frame;
 			current->digi.addPath(segment, routed);
-			current->sent.push_back({routed, segment, tracked});
+			Packet packet{routed, segment, tracked, {}};
+			if (frame.information_length) {
+				packet.information.assign(frame.information, frame.information + frame.information_length);
+			}
+			current->sent.push_back(packet);
 			return true;
 		},
 		[](uint8_t, bool) { return true; },
@@ -98,18 +105,13 @@ TEST(ax25_digi_setup_and_release, "UNIT-AX25-SEGMENT-001", "Segment setup preser
 	CHECK(f.sent.size() == 3);
 	f.verify(AX25_SABM, 1, true, true);
 	f.digi.txComplete(1, true, 4 + Ax25Link::T1Ms);
-	f.receive(AX25_UA, false, false, 5 + Ax25Link::T1Ms);
-	CHECK(f.digi.down().state() == State::Up && f.digi.down().attempts() == 2);
-	CHECK(!f.digi.receive(incoming(AX25_UI, true, true), relay, false, 5 + Ax25Link::T1Ms));
-	f.receive(AX25_I, true, true, 6 + Ax25Link::T1Ms);
+	f.receive(AX25_I, true, true, 5 + Ax25Link::T1Ms);
 	f.verify(AX25_RNR, 0, false, true);
-	auto alternateProtocol = incoming(AX25_I, false, true);
-	alternateProtocol.pid[0] = 0xcf;
-	CHECK(f.digi.receive(alternateProtocol, relay, false, 7 + Ax25Link::T1Ms));
-	f.verify(AX25_RNR, 1, false, true);
-	f.receive(AX25_RR, false, true, 8 + Ax25Link::T1Ms);
-	f.verify(AX25_RNR, 1, false, true);
-	CHECK(!f.digi.up().hasRxData() && !f.digi.down().hasRxData());
+	CHECK(!f.digi.up().hasRxData() && f.digi.up().rxSequence() == 0);
+	f.receive(AX25_UA, false, false, 6 + Ax25Link::T1Ms);
+	f.verify(AX25_RR, 0, false, false);
+	CHECK(f.digi.down().state() == State::Up && f.digi.down().attempts() == 2);
+	CHECK(!f.digi.receive(incoming(AX25_UI, true, true), relay, false, 7 + Ax25Link::T1Ms));
 	f.receive(AX25_DISC, true, true, 9 + Ax25Link::T1Ms);
 	f.verify(AX25_UA, 0, false, true);
 	f.digi.txComplete(0, true, 10 + Ax25Link::T1Ms);
@@ -154,4 +156,95 @@ TEST(ax25_digi_local_ua_failed, "UNIT-AX25-SEGMENT-003", "A failed local UA neve
 	f.receive(AX25_SABM, true, true, 1);
 	f.digi.txComplete(0, false, 2);
 	CHECK(!f.digi.active() && f.sent.size() == 1);
+}
+
+TEST(ax25_digi_segment_data, "UNIT-AX25-SEGMENT-004", "The two windows apply backpressure independently and preserve order and PID") {
+	Fixture f;
+	f.receive(AX25_SABM, true, true, 1);
+	f.digi.txComplete(0, true, 2);
+	f.digi.txComplete(1, true, 3);
+	f.receive(AX25_UA, false, false, 4);
+	CHECK(f.digi.receive(incoming(AX25_I, true, true, false), relay, false, 5));
+	CHECK(f.sent.back().segment == 1 && f.sent.back().frame.control.type == AX25_I);
+	CHECK(f.sent.back().information == std::vector<uint8_t>(payload, payload + sizeof(payload)));
+	CHECK(f.digi.up().rxSequence() == 1 && f.digi.down().rxSequence() == 0);
+	f.digi.txComplete(1, true, 6);
+	f.receive(AX25_I, true, true, 7);
+	CHECK(f.sent.back().segment == 0 && f.sent.back().frame.control.type == AX25_RR);
+	CHECK(f.sent.back().frame.control.receive_sequence == 1 && f.digi.up().duplicates() == 1);
+
+	const uint8_t returnData[] = {0, 0xff, 0xc0, 0xdb};
+	auto returning = incoming(AX25_I, false, true, false);
+	returning.pid[0] = 0xff;
+	returning.pid[1] = 0xcf;
+	returning.pid_length = 2;
+	returning.information = returnData;
+	returning.information_length = sizeof(returnData);
+	CHECK(f.digi.receive(returning, relay, false, 8));
+	CHECK(f.sent.back().segment == 0 && f.sent.back().frame.control.type == AX25_I);
+	CHECK(f.sent.back().frame.pid_length == 2 && f.sent.back().frame.pid[1] == 0xcf);
+	CHECK(f.sent.back().information == std::vector<uint8_t>(returnData, returnData + sizeof(returnData)));
+	CHECK(f.digi.down().rxSequence() == 1);
+	f.digi.txComplete(0, true, 9);
+	CHECK(f.digi.receive(incoming(AX25_RNR, false, false, false), relay, false, 10));
+
+	const uint8_t second[] = {'2', 0x00, 0xff};
+	auto next = incoming(AX25_I, true, true, false);
+	next.control.send_sequence = 1;
+	next.information = second;
+	next.information_length = sizeof(second);
+	CHECK(f.digi.receive(next, relay, false, 11));
+	CHECK(f.digi.up().hasRxData() && f.digi.up().rxSequence() == 2);
+	next.control.send_sequence = 2;
+	CHECK(f.digi.receive(next, relay, false, 12));
+	CHECK(f.sent.back().frame.control.type == AX25_RNR && f.sent.back().frame.control.receive_sequence == 2);
+	CHECK(f.digi.up().dataReceived() == 2 && f.digi.down().peerIsBusy());
+
+	auto rr = incoming(AX25_RR, false, false, false);
+	rr.control.receive_sequence = 1;
+	const auto beforeRelease = f.sent.size();
+	CHECK(f.digi.receive(rr, relay, false, 13));
+	CHECK(f.sent.size() == beforeRelease + 2);
+	const auto &resumed = f.sent[beforeRelease];
+	CHECK(resumed.segment == 1 && resumed.frame.control.type == AX25_I && resumed.frame.control.send_sequence == 1);
+	CHECK(resumed.information == std::vector<uint8_t>(second, second + sizeof(second)));
+	CHECK(f.sent.back().segment == 0 && f.sent.back().frame.control.type == AX25_RR);
+	CHECK(f.sent.back().frame.control.receive_sequence == 2 && !f.digi.up().hasRxData());
+	f.digi.txComplete(1, true, 14);
+	auto reject = incoming(AX25_REJ, false, false, false);
+	reject.control.receive_sequence = 1;
+	CHECK(f.digi.receive(reject, relay, false, 15));
+	CHECK(f.sent.back().segment == 1 && f.sent.back().frame.control.type == AX25_I);
+	CHECK(f.sent.back().frame.control.send_sequence == 1);
+	CHECK(f.sent.back().information == std::vector<uint8_t>(second, second + sizeof(second)));
+	CHECK(f.digi.up().dataReceived() == 2 && f.digi.up().rxSequence() == 2);
+}
+
+TEST(ax25_digi_queue_admission, "UNIT-AX25-SEGMENT-005", "A forward queue failure retains the mailbox until retry and oversized frames stay unacknowledged") {
+	Fixture f;
+	f.receive(AX25_SABM, true, true, 1);
+	f.digi.txComplete(0, true, 2);
+	f.digi.txComplete(1, true, 3);
+	f.receive(AX25_UA, false, false, 4);
+	auto frame = incoming(AX25_I, true, true, false);
+	uint8_t oversized[MAX_PACKET_PAYLOAD]{};
+	frame.information = oversized;
+	frame.information_length = sizeof(oversized);
+	const auto sentBefore = f.sent.size();
+	CHECK(f.digi.receive(frame, relay, false, 5));
+	CHECK(f.digi.up().rxSequence() == 0 && f.sent.size() == sentBefore);
+
+	frame.information_length = 0;
+	f.acceptInformation = false;
+	CHECK(f.digi.receive(frame, relay, false, 6));
+	CHECK(f.digi.up().rxSequence() == 1 && f.digi.up().hasRxData() && !f.digi.down().dataPending());
+	CHECK(f.digi.nextWake(6) == Ax25Link::T2Ms);
+	f.digi.expire(6 + Ax25Link::T2Ms);
+	CHECK(f.sent.back().frame.control.type == AX25_RNR && f.sent.back().frame.control.receive_sequence == 1);
+	f.acceptInformation = true;
+	f.digi.expire(6 + 2 * Ax25Link::T2Ms);
+	CHECK(f.digi.down().dataPending() && !f.digi.up().hasRxData());
+	CHECK(f.sent[f.sent.size() - 2].frame.control.type == AX25_I);
+	CHECK(f.sent[f.sent.size() - 2].information.empty());
+	CHECK(f.sent.back().frame.control.type == AX25_RR && f.sent.back().frame.control.receive_sequence == 1);
 }
