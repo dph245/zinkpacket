@@ -271,6 +271,8 @@ continues on its existing BLE Companion link.
 The [Heltec Wi-Fi profile](ZINKPACKET_SPRINT_5.md) exposes the same KISS
 implementation on a separate TCP port. It has its own connection and
 byte buffers. The mesh thread continues to own AX.25 and radio scheduling.
+The profile includes the existing [UART setup console](ZINKPACKET_SPRINT_6.md)
+so the device can join Wi-Fi without an existing Companion connection.
 
 The Dispatcher runs a tight loop:
 

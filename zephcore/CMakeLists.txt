@@ -243,6 +243,13 @@ if(ZEPHCORE_PLATFORM STREQUAL "esp32")
         message(STATUS "  WiFi companion: auto-enabled (board declares wifi)")
     endif()
 
+    # The Heltec TCP KISS profile includes the existing UART text CLI for
+    # provisioning WiFi before the device has a network connection.
+    if(ZEPHCORE_BUILD_ROLE STREQUAL "companion" AND "ax25_kiss_tcp" IN_LIST _user_conf_names
+       AND NOT "serial_companion" IN_LIST _user_conf_names)
+        zephcore_add_conf(${_zc}/serial_companion.conf)
+    endif()
+
     # USB CDC-ACM companion transport on S3 boards whose board.overlay includes
     # esp32s3_usb_otg.dtsi (that include declares the cdc_acm_uart node the USB
     # companion call sites are compiled behind — see ZEPHCORE_USB_STACK in
@@ -254,6 +261,7 @@ if(ZEPHCORE_PLATFORM STREQUAL "esp32")
     # debug builds (ESP32 has no RTT; the port must stay the log console).
     if(ZEPHCORE_BUILD_ROLE STREQUAL "companion" AND NOT ZEPHCORE_BUILD_DEBUG
        AND NOT "serial_companion" IN_LIST _user_conf_names
+       AND NOT "ax25_kiss_tcp" IN_LIST _user_conf_names
        AND NOT "esp32s3_usb" IN_LIST _user_conf_names
        AND ZEPHCORE_BOARD_OVERLAY)
         file(READ "${ZEPHCORE_BOARD_OVERLAY}" _board_overlay_text)

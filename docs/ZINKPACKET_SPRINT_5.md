@@ -44,6 +44,10 @@ beider TCP-Dienste. Ein alternativer KISS-Port kann über
 `CONFIG_ZEPHCORE_AX25_KISS_TCP_PORT` gesetzt werden. Die Ports für
 KISS und MeshCore müssen verschieden sein.
 
+Seit [Sprint 6](ZINKPACKET_SPRINT_6.md) bindet das WLAN-Profil die
+UART-Konsole automatisch ein. Die zweite Konfigurationsdatei im
+obigen Sprint-5-Buildaufruf kann entfallen.
+
 Das BLE-Profil wird wie in [Sprint 4](ZINKPACKET_SPRINT_4.md#heltec-v3-bauen)
 gebaut. Der Standard-Companion-Build für Heltec V3 verwendet WLAN.
 Für KISS über TCP und die serielle WLAN-Einrichtung das explizite
