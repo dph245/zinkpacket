@@ -258,7 +258,7 @@ or Companion protocol.
 The [Sprint 2 report](ZINKPACKET_SPRINT_2.md) describes the console fields
 and the Heltec verification.
 
-For TX the same Dispatcher queues MeshCore packets and encoded AX.25 UI
+For TX the same Dispatcher queues MeshCore packets and encoded AX.25
 frames. AX.25 is passed to the existing LoRa send call with its own FCS.
 Both protocols share the TX lifecycle, CAD and estimated airtime accounting.
 An optional local `radio.txband` setting applies to both protocols before TX.
@@ -268,12 +268,15 @@ airtime budget and spaces transmissions. See [ADR 0019](adr/0019-shared-regional
 With the optional interval off, only the selected MeshCore management packet
 can use the legacy low-credit exception.
 
-Optional AX.25 UI digipeating uses the first VIA address with H clear.
+Optional AX.25 digipeating uses the first VIA address with H clear
+in a valid I, S or U frame.
 When that address matches the radio's configured callsign and SSID, the
 Dispatcher marks H in the queued copy and recalculates its FCS. The copy
 shares the packet pool, CAD and airtime budget. The ingress bytes are
-delivered to the selected AX.25 owner as received. See
-[ADR 0020](adr/0020-ax25-ui-digipeating.md).
+delivered to the selected AX.25 owner as received. A repeat keeps the
+control and P/F bits, and retransmissions follow the same rule for each
+reception. Only the addressed endpoint participates in link control.
+See [ADR 0021](adr/0021-ax25-connected-digipeating.md).
 
 The [AX.25 KISS build](ZINKPACKET_SPRINT_4.md) connects a dedicated UART
 to the same Dispatcher. It accepts KISS port 0 Data and sends accepted
@@ -290,8 +293,9 @@ byte buffers. The mesh thread continues to own AX.25 and radio scheduling.
 The profile includes the existing [UART setup console](ZINKPACKET_SPRINT_6.md)
 so the device can join Wi-Fi without an existing Companion connection.
 
-The [AX.25 link layer](ZINKPACKET_SPRINT_8.md) handles direct modulo-8
-setup and release on the mesh thread. Transparent KISS owns AX.25 at boot.
+The [AX.25 link layer](ZINKPACKET_SPRINT_8.md) handles modulo-8
+setup and release on the mesh thread. For a routed link it consumes
+only fully marked frames and uses the reversed path for replies. Transparent KISS owns AX.25 at boot.
 The local CLI can hand ownership to the firmware at an idle AX.25 TX
 boundary. Its SABM and DISC share the existing dispatcher queue.
 Only the tracked command's successful radio completion arms T1.

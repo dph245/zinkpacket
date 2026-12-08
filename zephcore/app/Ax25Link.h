@@ -17,6 +17,8 @@ public:
 
 	bool configure(const ax25_address &address);
 	bool connect(const ax25_address &address);
+	bool connect(const char *route);
+	size_t maxTxInfo() const;
 	bool disconnect();
 	bool sendData(const uint8_t *data, size_t length);
 	bool readData(uint8_t *data, size_t capacity, size_t &length, bool &more, uint32_t now);
@@ -50,12 +52,20 @@ public:
 	uint32_t dataReceived() const { return receivedData; }
 	uint32_t duplicates() const { return duplicateData; }
 	const ax25_address &localAddress() const { return local; }
-	const ax25_address &peerAddress() const { return peer; }
+	const ax25_address &peerAddress() const { return route.destination; }
 
 private:
 	enum class Tx { None, Control, Data, Poll, Answer };
-	bool emit(const ax25_address &to, ax25_frame_type type, bool command, bool pf, uint32_t lifetime = 0);
-	void beginAnswer(State state, const ax25_address &source, bool final, uint32_t now);
+	struct Route {
+		ax25_address destination{};
+		ax25_address via[AX25_MAX_VIA]{};
+		uint8_t count = 0;
+	};
+	static Route returnRoute(const ax25_frame &frame);
+	bool matchesRoute(const ax25_frame &frame) const;
+	bool connect(const Route &outgoing);
+	bool emit(const Route &to, ax25_frame_type type, bool command, bool pf, uint32_t lifetime = 0);
+	void beginAnswer(State state, const ax25_frame &frame, uint32_t now);
 	void tryAnswer(uint32_t now);
 	bool answering() const { return current == State::Accepting || current == State::Releasing; }
 	bool queueData();
@@ -70,7 +80,8 @@ private:
 
 	bool (*send)(const ax25_frame &, bool, uint32_t);
 	bool (*cancel)(bool queuedOnly);
-	ax25_address local{}, peer{};
+	ax25_address local{};
+	Route route;
 	State current = State::Down;
 	Result lastResult = Result::None;
 	unsigned sentAttempts = 0;

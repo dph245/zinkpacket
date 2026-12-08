@@ -24,3 +24,4 @@ restructure; most describe decisions taken earlier. The system view is in [../DE
 | [0018](0018-ax25-data-window.md) | Stop-and-wait AX.25 data and CLI receive flow control |
 | [0019](0019-shared-regional-tx-band.md) | Optional per-radio TX band and shared MeshCore/AX.25 airtime limits |
 | [0020](0020-ax25-ui-digipeating.md) | Explicit AX.25 UI digipeating through the shared Dispatcher |
+| [0021](0021-ax25-connected-digipeating.md) | Transparent AX.25 I/S/U forwarding and explicit endpoint paths |

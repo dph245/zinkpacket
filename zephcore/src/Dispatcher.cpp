@@ -313,8 +313,8 @@ bool Dispatcher::tryParsePacket(Packet* pkt, const uint8_t* raw, int len) {
 }
 
 // ZEPHCORE: only the first unmarked VIA address can authorize a repeat.
-void Dispatcher::digipeatAx25Ui(const uint8_t* raw, size_t length, const ax25_frame& frame) {
-  if (frame.control.type != AX25_UI || frame.address_count <= 2) return;
+void Dispatcher::digipeatAx25(const uint8_t* raw, size_t length, const ax25_frame& frame) {
+  if (frame.address_count <= 2) return;
   const char* call = getAx25DigiCall();
   ax25_address local{};
   if (!parse_ax25_address(call, call + strlen(call), local)) return;
@@ -334,10 +334,14 @@ void Dispatcher::digipeatAx25Ui(const uint8_t* raw, size_t length, const ax25_fr
 bool Dispatcher::handleAx25Rx(const uint8_t* raw, int len) {
   ax25_frame frame;
   const ax25_result result = ax25_decode(raw, len, &frame);
-  if (result == AX25_OK) {
-    if (ax25_link_rx) ax25_link_rx(frame);
+  const bool extended = (result == AX25_UNEXPECTED_INFORMATION || result == AX25_TRUNCATED) &&
+      ax25_decode_extended(raw, len, &frame) == AX25_OK;
+  if (result == AX25_OK || extended) {
+    if (ax25_link_rx) {
+      if (!extended) ax25_link_rx(frame);
+    }
     else if (ax25_rx_callback) ax25_rx_callback(raw, len - 2);
-    digipeatAx25Ui(raw, len, frame);
+    digipeatAx25(raw, len, frame);
     const ax25_address& destination = frame.addresses[0];
     const ax25_address& source = frame.addresses[1];
     printk("AX25 RX src=%.*s-%u dst=%.*s-%u via=%u len=%d info_len=%u rssi_dbm=%d snr_q4=%d fcs=ok crc=%02x%02x\n",
@@ -790,8 +794,11 @@ bool Dispatcher::queueAx25Link(const uint8_t* frame, size_t length, void (*done)
 
 bool Dispatcher::queueAx25Frame(const uint8_t* frame, size_t length, void (*done)(bool, uint32_t), uint32_t lifetime) {
   ax25_frame decoded;
-  if (length > MAX_PACKET_PAYLOAD ||
-      ax25_decode(frame, length, &decoded) != AX25_OK) {
+  if (length > MAX_PACKET_PAYLOAD) return false;
+  const auto result = ax25_decode(frame, length, &decoded);
+  if (result != AX25_OK &&
+      ((result != AX25_UNEXPECTED_INFORMATION && result != AX25_TRUNCATED) ||
+       ax25_decode_extended(frame, length, &decoded) != AX25_OK)) {
     return false;
   }
   return queueValidAx25Frame(frame, length, done, lifetime);

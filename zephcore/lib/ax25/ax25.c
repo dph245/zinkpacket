@@ -129,7 +129,7 @@ uint16_t ax25_fcs(const uint8_t *data, size_t length)
 
 /*
  * Control octets with P/F cleared. For S frames only the low nibble
- * determines the type. TEST carries optional information without PID.
+ * determines the type. Only I and UI carry a PID.
  */
 static const struct {
     ax25_frame_type type;
@@ -138,12 +138,16 @@ static const struct {
     {AX25_RR,   0x01},
     {AX25_RNR,  0x05},
     {AX25_REJ,  0x09},
+    {AX25_SREJ, 0x0d},
     {AX25_UI,   0x03},
     {AX25_SABM, 0x2f},
+    {AX25_SABME,0x6f},
     {AX25_DISC, 0x43},
     {AX25_DM,   0x0f},
     {AX25_UA,   0x63},
     {AX25_TEST, 0xe3},
+    {AX25_FRMR, 0x87},
+    {AX25_XID,  0xaf},
 };
 
 static bool has_pid(ax25_frame_type type)
@@ -200,7 +204,23 @@ static ax25_result encode_control(const ax25_control *control, uint8_t *byte)
     return AX25_UNSUPPORTED_CONTROL;
 }
 
-ax25_result ax25_decode(const uint8_t *data, size_t length, ax25_frame *frame)
+static bool valid_information(ax25_frame_type type, size_t length)
+{
+    switch (type) {
+    case AX25_I:
+    case AX25_UI:
+    case AX25_TEST:
+        return true;
+    case AX25_FRMR:
+        return length == 3 || length == 5;
+    case AX25_XID:
+        return length >= 4;
+    default:
+        return length == 0;
+    }
+}
+
+static ax25_result decode_frame(const uint8_t *data, size_t length, ax25_frame *frame, bool extended)
 {
     if (data == NULL || frame == NULL) {
         return AX25_INVALID_ARGUMENT;
@@ -229,8 +249,22 @@ ax25_result ax25_decode(const uint8_t *data, size_t length, ax25_frame *frame)
     if (offset == body_length) {
         return AX25_TRUNCATED;
     }
-    if (!decode_control(data[offset++], &decoded.control)) {
+    const uint8_t control = data[offset++];
+    if (!decode_control(control, &decoded.control)) {
         return AX25_UNSUPPORTED_CONTROL;
+    }
+    if (extended && (control & 3u) != 3u) {
+        const bool information = decoded.control.type == AX25_I;
+        if (!information && (control & 0xf0u) != 0) {
+            return AX25_BAD_CONTROL;
+        }
+        if (offset == body_length) {
+            return AX25_TRUNCATED;
+        }
+        const uint8_t sequence = data[offset++];
+        decoded.control.poll_final = (sequence & 1u) != 0;
+        decoded.control.send_sequence = information ? control >> 1 : 0;
+        decoded.control.receive_sequence = sequence >> 1;
     }
 
     if (has_pid(decoded.control.type)) {
@@ -248,16 +282,26 @@ ax25_result ax25_decode(const uint8_t *data, size_t length, ax25_frame *frame)
         }
     }
 
-    if (offset < body_length) {
-        if (decoded.pid_length == 0 && decoded.control.type != AX25_TEST) {
-            return AX25_UNEXPECTED_INFORMATION;
-        }
+    decoded.information_length = body_length - offset;
+    if (!valid_information(decoded.control.type, decoded.information_length)) {
+        return AX25_UNEXPECTED_INFORMATION;
+    }
+    if (decoded.information_length) {
         decoded.information = data + offset;
-        decoded.information_length = body_length - offset;
     }
 
     *frame = decoded;
     return AX25_OK;
+}
+
+ax25_result ax25_decode(const uint8_t *data, size_t length, ax25_frame *frame)
+{
+    return decode_frame(data, length, frame, false);
+}
+
+ax25_result ax25_decode_extended(const uint8_t *data, size_t length, ax25_frame *frame)
+{
+    return decode_frame(data, length, frame, true);
 }
 
 ax25_result ax25_encode(const ax25_frame *frame, uint8_t *output, size_t capacity,
@@ -290,7 +334,7 @@ ax25_result ax25_encode(const ax25_frame *frame, uint8_t *output, size_t capacit
     if (frame->pid_length != pid_length) {
         return AX25_BAD_PID;
     }
-    if (pid_length == 0 && frame->control.type != AX25_TEST && frame->information_length != 0) {
+    if (!valid_information(frame->control.type, frame->information_length)) {
         return AX25_UNEXPECTED_INFORMATION;
     }
 

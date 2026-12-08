@@ -27,6 +27,8 @@
 - `set radio.txband` configures one regional TX band and airtime limit per
   radio for MeshCore and AX.25. AX.25 is available on radio presets supported
   by the hardware. The optional TX band is off by default.
-- `set ax25.digi CALL[-SSID]` optionally enables AX.25 UI digipeating for
+- `set ax25.digi CALL[-SSID]` optionally enables AX.25 I/S/U digipeating for
   the first unused address of an explicit VIA path. Repeats share
   the existing CAD and airtime budget. The default is off.
+- The modulo-8 link and WA8DED host mode accept explicit VIA callsigns
+  on connect and use the reversed path for incoming connections.

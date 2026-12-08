@@ -384,7 +384,7 @@ at 115200 baud, 8N1. MeshCore and AX.25 use the same radio preset and airtime
 budget. If `radio.txband` is configured, the full occupied LoRa channel
 must fit within it.
 
-## AX.25 UI Digipeating
+## AX.25 Digipeating
 
 | Command | Description |
 | --- | --- |
@@ -393,15 +393,18 @@ must fit within it.
 | `set ax25.digi off` | Disables forwarding. This is the default. |
 
 Use the local CLI. The setting is saved immediately in `prefs.json` and
-applies to AX.25 UI frames with the configured callsign and SSID as their
+applies to valid AX.25 I, S and U frames with the configured callsign and SSID as their
 first unused VIA address. On Forwarders use `ax25.digi.a` and `ax25.digi.b`.
-KISS hosts can supply the VIA path when originating UI frames. The
+KISS hosts can supply the VIA path when originating AX.25 frames. The
 existing AX.25 TX size limit applies.
 
 ## Companion AX.25 Link
 
 The local link status can show `accepting` or `releasing` while a UA
-response to an incoming SABM or DISC is pending.
+response to an incoming SABM or DISC is pending. In WA8DED host mode,
+use `C CALL[-SSID] [VIA DIGI ...]` on channel 1 for the same operation.
+The endpoint uses the reverse VIA path for inbound connections. Each
+hop consumes seven bytes of the frame limit.
 
 These commands are available locally over the Companion app's CLI on
 builds with `CONFIG_ZEPHCORE_AX25_LINK`, and over UART on profiles with
@@ -414,7 +417,7 @@ a UART text console.
 | `get ax25.link` | Shows transparent KISS mode or the firmware link state, pending TX, completed attempts, remaining T1 in milliseconds and last result. |
 | `set ax25.local CALL[-SSID]` | Gives the firmware AX.25 ownership with this local address. The link must be down and the AX.25 TX queue idle. |
 | `set ax25.local off` | Restores transparent KISS under the same idle conditions. KISS is also the default at boot. |
-| `ax25 connect CALL[-SSID]` | Queues SABM for the specified direct peer while the firmware link is down. |
+| `ax25 connect CALL[-SSID] [VIA DIGI ...]` | Queues SABM while the firmware link is down. Supply the VIA callsigns in outbound order for a routed link. |
 | `ax25 disconnect` | Queues DISC for the current connected peer. |
 | `ax25 sendhex HEX` | Queues 1–60 data bytes as pairs of hexadecimal digits. One I frame may be outstanding. |
 | `ax25 read` | Consumes up to 60 received bytes as `more=0 data=HEX` or `more=1 data=HEX`. Repeat while `more=1`. Returns `empty` when no frame is waiting. |

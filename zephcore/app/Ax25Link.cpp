@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: MIT */
 #include "Ax25Link.h"
 
+#include <mesh/Ax25Address.h>
+#include <mesh/MeshCore.h>
+
 #include <string.h>
 
 namespace {
@@ -35,7 +38,7 @@ bool Ax25Link::configure(const ax25_address &address)
 		if (ax25_encode(&probe, bytes, sizeof(bytes), &length) != AX25_OK) return false;
 	}
 	local = address;
-	peer = {};
+	route = {};
 	lastResult = Result::None;
 	setupTimedOut = false;
 	sentAttempts = 0;
@@ -44,11 +47,15 @@ bool Ax25Link::configure(const ax25_address &address)
 	return true;
 }
 
-bool Ax25Link::emit(const ax25_address &to, ax25_frame_type type, bool command, bool pf, uint32_t lifetime)
+bool Ax25Link::emit(const Route &to, ax25_frame_type type, bool command, bool pf, uint32_t lifetime)
 {
 	ax25_frame frame{};
-	frame.address_count = 2;
-	frame.addresses[0] = to;
+	frame.address_count = 2 + to.count;
+	frame.addresses[0] = to.destination;
+	for (unsigned i = 0; i < to.count; ++i) {
+		frame.addresses[i + 2] = to.via[i];
+		frame.addresses[i + 2].address_flag = false;
+	}
 	frame.addresses[1] = local;
 	frame.addresses[0].address_flag = command;
 	frame.addresses[1].address_flag = !command;
@@ -69,9 +76,39 @@ bool Ax25Link::emit(const ax25_address &to, ax25_frame_type type, bool command, 
 
 bool Ax25Link::connect(const ax25_address &address)
 {
-	if (!enabled() || current != State::Down || sameAddress(address, local) ||
-	    !emit(address, AX25_SABM, true, true)) return false;
-	peer = address;
+	Route direct;
+	direct.destination = address;
+	return connect(direct);
+}
+
+bool Ax25Link::connect(const char *text)
+{
+	Route outgoing;
+	constexpr char separators[] = " ,";
+	const char *end = text + strcspn(text, separators);
+	if (!parse_ax25_address(text, end, outgoing.destination)) return false;
+	text = end + strspn(end, separators);
+	end = text + strcspn(text, separators);
+	if ((end - text == 3 && memcmp(text, "VIA", 3) == 0) ||
+	    (end - text == 1 && *text == 'V')) {
+		text = end + strspn(end, separators);
+		if (!*text) return false;
+	}
+	while (*text) {
+		end = text + strcspn(text, separators);
+		if (outgoing.count == AX25_MAX_VIA ||
+		    !parse_ax25_address(text, end, outgoing.via[outgoing.count])) return false;
+		++outgoing.count;
+		text = end + strspn(end, separators);
+	}
+	return connect(outgoing);
+}
+
+bool Ax25Link::connect(const Route &outgoing)
+{
+	if (!enabled() || current != State::Down || sameAddress(outgoing.destination, local) ||
+	    !emit(outgoing, AX25_SABM, true, true)) return false;
+	route = outgoing;
 	current = State::Connecting;
 	lastResult = Result::None;
 	setupTimedOut = false;
@@ -84,7 +121,7 @@ bool Ax25Link::disconnect()
 {
 	if (current != State::Up) return false;
 	cancelQueued();
-	if (!emit(peer, AX25_DISC, true, true)) {
+	if (!emit(route, AX25_DISC, true, true)) {
 		finish(State::Down, Result::TxFailed);
 		return false;
 	}
@@ -117,7 +154,7 @@ void Ax25Link::finish(State state, Result result)
 
 bool Ax25Link::queueData()
 {
-	if (!emit(peer, AX25_I, true, false)) return false;
+	if (!emit(route, AX25_I, true, false)) return false;
 	queued = Tx::Data;
 	t1Running = false;
 	return true;
@@ -125,15 +162,20 @@ bool Ax25Link::queueData()
 
 bool Ax25Link::queuePoll()
 {
-	if (!emit(peer, localBusy ? AX25_RNR : AX25_RR, true, true)) return false;
+	if (!emit(route, localBusy ? AX25_RNR : AX25_RR, true, true)) return false;
 	queued = Tx::Poll;
 	t1Running = false;
 	return true;
 }
 
+size_t Ax25Link::maxTxInfo() const
+{
+	return MAX_PACKET_PAYLOAD - AX25_MIN_FRAME_SIZE - 1 - route.count * (AX25_CALLSIGN_SIZE + 1);
+}
+
 bool Ax25Link::sendData(const uint8_t *data, size_t length)
 {
-	if (!canSendData() || !length || length > MaxInfo) return false;
+	if (!canSendData() || !length || length > maxTxInfo()) return false;
 	memcpy(txData, data, length);
 	txLength = length;
 	recoveryCount = 0;
@@ -168,7 +210,7 @@ void Ax25Link::scheduleReply(ax25_frame_type type, bool final, uint32_t now)
 
 void Ax25Link::immediateReply(ax25_frame_type type, bool final, uint32_t now)
 {
-	if (emit(peer, type, false, final || replyFinal)) {
+	if (emit(route, type, false, final || replyFinal)) {
 		replyPending = replyFinal = false;
 	} else {
 		scheduleReply(type, final, now);
@@ -247,43 +289,71 @@ void Ax25Link::receiveSupervisory(const ax25_control &control, bool command, uin
 	}
 }
 
+Ax25Link::Route Ax25Link::returnRoute(const ax25_frame &frame)
+{
+	Route incoming;
+	incoming.destination = frame.addresses[1];
+	incoming.count = frame.address_count - 2;
+	for (unsigned i = 0; i < incoming.count; ++i) {
+		incoming.via[i] = frame.addresses[frame.address_count - 1 - i];
+	}
+	return incoming;
+}
+
+bool Ax25Link::matchesRoute(const ax25_frame &frame) const
+{
+	if (frame.address_count != route.count + 2 || !sameAddress(frame.addresses[1], route.destination)) {
+		return false;
+	}
+	for (unsigned i = 0; i < route.count; ++i) {
+		if (!sameAddress(frame.addresses[frame.address_count - 1 - i], route.via[i])) return false;
+	}
+	return true;
+}
+
 void Ax25Link::receive(const ax25_frame &frame, uint32_t now)
 {
 	const auto &source = frame.addresses[1];
 	const auto &destination = frame.addresses[0];
-	if (!enabled() || frame.address_count != 2 || !sameAddress(destination, local) ||
+	if (!enabled() || frame.address_count < 2 || frame.address_count > AX25_MAX_ADDRESSES ||
+	    !sameAddress(destination, local) ||
 	    sameAddress(source, local) || destination.address_flag == source.address_flag) return;
+	// Only the fully digipeated copy may enter the endpoint state machine.
+	for (unsigned i = 2; i < frame.address_count; ++i) {
+		if (!frame.addresses[i].address_flag) return;
+	}
 	const auto type = frame.control.type;
 	const bool pf = frame.control.poll_final;
-	const bool samePeer = current != State::Down && sameAddress(source, peer);
+	const bool samePeer = current != State::Down && sameAddress(source, route.destination);
+	if (samePeer && !matchesRoute(frame)) return;
 
 	if (destination.address_flag) {
 		if (type == AX25_SABM) {
 			if (current == State::Down || (samePeer && (current == State::Up || current == State::Accepting))) {
-				beginAnswer(State::Accepting, source, pf, now);
+				beginAnswer(State::Accepting, frame, now);
 			} else {
-				emit(source, samePeer && current == State::Connecting ? AX25_UA : AX25_DM, false, pf);
+				emit(returnRoute(frame), samePeer && current == State::Connecting ? AX25_UA : AX25_DM, false, pf);
 			}
 			return;
 		}
 		if (type == AX25_DISC) {
 			if (samePeer && (current == State::Up || current == State::Accepting || current == State::Releasing)) {
-				beginAnswer(State::Releasing, source, pf, now);
+				beginAnswer(State::Releasing, frame, now);
 			} else {
-				emit(source, samePeer && current == State::Disconnecting ? AX25_UA : AX25_DM, false, pf);
+				emit(returnRoute(frame), samePeer && current == State::Disconnecting ? AX25_UA : AX25_DM, false, pf);
 			}
 			return;
 		}
 		if (current == State::Down && pf) {
-			emit(source, AX25_DM, false, true);
+			emit(returnRoute(frame), AX25_DM, false, true);
 			return;
 		}
 	}
 
 	if (current == State::Down && setupTimedOut && type == AX25_UA && pf &&
-	    !destination.address_flag && sameAddress(source, peer)) {
+	    !destination.address_flag && matchesRoute(frame)) {
 		// The peer may have opened the link after our final setup attempt expired.
-		if (emit(source, AX25_DM, false, false)) setupTimedOut = false;
+		if (emit(route, AX25_DM, false, false)) setupTimedOut = false;
 		return;
 	}
 
@@ -314,13 +384,13 @@ void Ax25Link::receive(const ax25_frame &frame, uint32_t now)
 	}
 }
 
-void Ax25Link::beginAnswer(State state, const ax25_address &source, bool final, uint32_t now)
+void Ax25Link::beginAnswer(State state, const ax25_frame &frame, uint32_t now)
 {
 	finish(state, Result::None);
-	peer = source;
+	route = returnRoute(frame);
 	sentAttempts = 0;
 	answerStarted = now;
-	answerFinal = final;
+	answerFinal = frame.control.poll_final;
 	tryAnswer(now);
 }
 
@@ -336,7 +406,7 @@ void Ax25Link::tryAnswer(uint32_t now)
 		finish(State::Down, current == State::Releasing ? Result::Released : Result::Timeout);
 	} else if (!waitingForTx()) {
 		t2Started = now;
-		if (emit(peer, AX25_UA, false, answerFinal, lifetime)) queued = Tx::Answer;
+		if (emit(route, AX25_UA, false, answerFinal, lifetime)) queued = Tx::Answer;
 	}
 }
 
@@ -404,7 +474,7 @@ void Ax25Link::expire(uint32_t now)
 		else ++recoveryCount;
 	} else if (sentAttempts > N2) {
 		finish(State::Down, Result::Timeout);
-	} else if (emit(peer, current == State::Connecting ? AX25_SABM : AX25_DISC, true, true)) {
+	} else if (emit(route, current == State::Connecting ? AX25_SABM : AX25_DISC, true, true)) {
 		queued = Tx::Control;
 	} else {
 		finish(State::Down, Result::TxFailed);

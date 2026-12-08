@@ -52,6 +52,10 @@ typedef enum {
     AX25_DM,
     AX25_UA,
     AX25_TEST,
+    AX25_SREJ,
+    AX25_SABME,
+    AX25_FRMR,
+    AX25_XID,
 } ax25_frame_type;
 
 typedef struct {
@@ -81,6 +85,9 @@ uint16_t ax25_fcs(const uint8_t *data, size_t length);
  * unchanged. The frame object must not overlap data.
  */
 ax25_result ax25_decode(const uint8_t *data, size_t length, ax25_frame *frame);
+
+/* Decode modulo-128 I/S framing for transparent transport. U framing is unchanged. */
+ax25_result ax25_decode_extended(const uint8_t *data, size_t length, ax25_frame *frame);
 
 /* Test the full address chain independently of the trailing FCS. */
 bool ax25_has_valid_addresses(const uint8_t *data, size_t length);

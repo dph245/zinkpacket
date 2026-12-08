@@ -176,7 +176,7 @@ void Wa8dedHost::handlePacket(uint32_t now)
 	using State = Ax25Link::State;
 	if (input[1] == 0) {
 		if (channel != LinkChannel || link.state() != State::Up) message(Error, "LINK NOT CONNECTED");
-		else if (length > MAX_PACKET_PAYLOAD - AX25_MIN_FRAME_SIZE - 1) message(Error, "FRAME TOO LONG");
+		else if (length > link.maxTxInfo()) message(Error, "FRAME TOO LONG");
 		else if (!link.sendData(input + 3, length)) message(Error, "TNC BUSY - LINE IGNORED");
 		else message(Ok);
 		return;
@@ -229,8 +229,7 @@ void Wa8dedHost::handlePacket(uint32_t now)
 			formatAddress(peer, sizeof(peer), link.peerAddress());
 			message(Text, channel == LinkChannel && link.state() == State::Up ? peer : "CHANNEL NOT CONNECTED");
 		} else {
-			ax25_address peer{};
-			if (channel == LinkChannel && parse_ax25_address(arg, arg + strlen(arg), peer) && link.connect(peer)) {
+			if (channel == LinkChannel && link.connect(arg)) {
 				message(Ok);
 			} else {
 				message(Error, "CANNOT CONNECT");

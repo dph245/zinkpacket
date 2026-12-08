@@ -1162,8 +1162,7 @@ static bool ax25_link_cli(const char *line, char *reply)
 	}
 	if (strncmp(line, connect, sizeof(connect) - 1) == 0) {
 		const char *arg = line + sizeof(connect) - 1;
-		ax25_address peer{};
-		bool queued = parse_ax25_address(arg, arg + strlen(arg), peer) && ax25_link.connect(peer);
+		const bool queued = ax25_link.connect(arg);
 		strcpy(reply, queued ? "OK - SABM queued" : "Error: cannot queue SABM");
 		return true;
 	}

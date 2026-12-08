@@ -345,13 +345,21 @@ std::vector<uint8_t> digiFrame(const ax25_address& first, const ax25_address& se
 	frame.addresses[3] = second;
 	frame.control.type = type;
 	const uint8_t data[] = {0, 0xc0, 0xdb, 0xff};
-	if (type == AX25_UI) {
+	frame.control.poll_final = true;
+	if (type == AX25_UI || type == AX25_I) {
+		frame.control.send_sequence = type == AX25_I ? 7 : 0;
+		frame.control.receive_sequence = type == AX25_I ? 5 : 0;
 		frame.pid[0] = 0xff;
 		frame.pid[1] = 0xf0;
 		frame.pid_length = 2;
-		frame.control.poll_final = true;
 		frame.information = data;
 		frame.information_length = sizeof(data);
+	} else if (type == AX25_RR || type == AX25_REJ || type == AX25_RNR || type == AX25_SREJ) {
+		frame.control.receive_sequence = 6;
+	} else if (type == AX25_XID || type == AX25_FRMR) {
+		static constexpr uint8_t xid[] = {0x82, 0x80, 0, 0};
+		frame.information = type == AX25_XID ? xid : data;
+		frame.information_length = type == AX25_XID ? sizeof(xid) : 3;
 	}
 	uint8_t bytes[AX25_MAX_FRAME_SIZE];
 	size_t written;
@@ -408,7 +416,7 @@ TEST(dispatch_digipeat_gate, "UNIT-DISPATCH-AX25-011", "Only an enabled matching
 	auto badFcs = input;
 	badFcs.back() ^= 1;
 	f.radio.incoming = {digiFrame(unused, digi), digiFrame(previous, wrongSsid),
-		digiFrame(previous, used), digiFrame(previous, digi, AX25_SABM), badFcs,
+		digiFrame(previous, used), badFcs,
 		std::vector<uint8_t>(ax25Ui, ax25Ui + sizeof(ax25Ui))};
 	f.dispatcher.loop();
 	CHECK(f.radio.attempts == 0 && f.pool.getFreeCount() == 32);
@@ -427,6 +435,39 @@ TEST(dispatch_digipeat_gate, "UNIT-DISPATCH-AX25-011", "Only an enabled matching
 	f.dispatcher.loop();
 	CHECK(f.radio.attempts == 1);
 	f.complete();
+	CHECK(f.pool.getFreeCount() == 32);
+}
+
+TEST(dispatch_digipeat_connected, "UNIT-DISPATCH-AX25-012", "I, S and U frames and retransmissions keep every byte except VIA H and FCS") {
+	Fixture f;
+	f.begin();
+	f.dispatcher.digi_call = "DIGI-15";
+	const auto check = [&](const std::vector<uint8_t>& frame) {
+		auto expected = frame;
+		expected[27] |= 0x80;
+		const uint16_t fcs = ax25_fcs(expected.data(), expected.size() - 2);
+		expected[expected.size() - 2] = uint8_t(fcs);
+		expected.back() = uint8_t(fcs >> 8);
+		f.radio.incoming.push_back(frame);
+		f.dispatcher.loop();
+		CHECK(f.radio.sent.back() == expected);
+		f.complete();
+	};
+	for (auto type : {AX25_SABM, AX25_UA, AX25_I, AX25_I, AX25_RR, AX25_RNR,
+			  AX25_REJ, AX25_SREJ, AX25_DISC, AX25_DM, AX25_SABME, AX25_FRMR, AX25_XID, AX25_TEST}) {
+		check(digiFrame(previous, digi, type));
+	}
+	auto extended = digiFrame(previous, digi, AX25_RR);
+	extended[28] = 0x01;
+	extended.insert(extended.begin() + 29, 0xc9);  // N(R)=100, P/F=1
+	const auto fcs = ax25_fcs(extended.data(), extended.size() - 2);
+	extended[extended.size() - 2] = uint8_t(fcs);
+	extended.back() = uint8_t(fcs >> 8);
+	ax25_frame decoded{};
+	CHECK(ax25_decode_extended(extended.data(), extended.size(), &decoded) == AX25_OK);
+	CHECK(decoded.control.receive_sequence == 100 && decoded.control.poll_final);
+	check(extended);
+	CHECK(f.radio.attempts == 15 && f.dispatcher.getNumSentAx25() == 15);
 	CHECK(f.pool.getFreeCount() == 32);
 }
 

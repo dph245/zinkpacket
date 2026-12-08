@@ -16,3 +16,5 @@ CAD and airtime budget as local AX.25 traffic. Connected-mode frames and
 alias expansion are outside this feature. The raw standalone KISS modem
 has its own path and continues to leave digipeating to its host.
 [AX.25 2.2, §§ 3.12.4–3.12.5](https://files.tapr.org/tech_docs/AX25/AX25.2.2.pdf)
+
+[ADR 0021](0021-ax25-connected-digipeating.md) extends the same rule to connected traffic.

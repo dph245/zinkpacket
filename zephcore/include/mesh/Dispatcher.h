@@ -262,7 +262,7 @@ class Dispatcher {
   // ZEPHCORE: submit an already decoded frame, optionally marking a VIA address.
   bool queueValidAx25Frame(const uint8_t* frame, size_t length, void (*done)(bool, uint32_t),
                            uint32_t lifetime, unsigned via = 0);
-  void digipeatAx25Ui(const uint8_t* raw, size_t length, const ax25_frame& frame);
+  void digipeatAx25(const uint8_t* raw, size_t length, const ax25_frame& frame);
   void finishAx25LinkTx(Packet* packet, bool sent);
 
   void processRecvPacket(Packet* pkt);
@@ -301,7 +301,7 @@ protected:
   virtual uint8_t getDutyCyclePercent() const;
   // ZEPHCORE: optional operator-defined limits for the whole radio.
   virtual TxBand getTxBand() const { return {}; }
-  virtual const char* getAx25DigiCall() const { return ""; }  // ZEPHCORE: empty disables UI digipeating
+  virtual const char* getAx25DigiCall() const { return ""; }  // ZEPHCORE: empty disables digipeating
   static bool isAdminPacket(const Packet* pkt);
   // How long the driver's LBT may refuse every transmit before we conclude the
   // detector is too sensitive and relax it one step (see checkSend()).
