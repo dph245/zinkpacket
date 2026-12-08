@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "test.h"
 #include <app/Ax25Digi.h>
+#include <algorithm>
 #include <cstring>
 #include <mesh/MeshCore.h>
 
@@ -65,6 +66,14 @@ struct Fixture {
 	void receive(ax25_frame_type type, bool forward, bool command, uint32_t now)
 	{
 		CHECK(digi.receive(incoming(type, forward, command), relay, false, now));
+	}
+	void verifyPoll(size_t from, uint8_t segment)
+	{
+		const auto emitted = std::find_if(sent.begin() + from, sent.end(), [](const auto &packet) {
+			return packet.frame.control.type == AX25_RR && packet.frame.control.poll_final &&
+				packet.frame.addresses[0].address_flag;
+		});
+		CHECK(emitted != sent.end() && emitted->segment == segment);
 	}
 	void verify(ax25_frame_type type, uint8_t segment, bool command, bool pf)
 	{
@@ -247,4 +256,96 @@ TEST(ax25_digi_queue_admission, "UNIT-AX25-SEGMENT-005", "A forward queue failur
 	CHECK(f.sent[f.sent.size() - 2].frame.control.type == AX25_I);
 	CHECK(f.sent[f.sent.size() - 2].information.empty());
 	CHECK(f.sent.back().frame.control.type == AX25_RR && f.sent.back().frame.control.receive_sequence == 1);
+}
+
+TEST(ax25_digi_segment_loss, "UNIT-AX25-SEGMENT-006", "I-frame loss and lost ACK recovery stay on their respective egress segment") {
+	for (const bool forward : {true, false}) {
+		for (const bool lostData : {true, false}) {
+			Fixture f;
+			f.receive(AX25_SABM, true, true, 1);
+			f.digi.txComplete(0, true, 2);
+			f.digi.txComplete(1, true, 3);
+			f.receive(AX25_UA, false, false, 4);
+			const uint8_t egress = forward ? 1 : 0;
+			const auto &ingress = forward ? f.digi.up() : f.digi.down();
+			f.sent.clear();
+			CHECK(f.digi.receive(incoming(AX25_I, forward, true, false), relay, false, 5));
+			CHECK(f.sent.back().segment == egress && f.sent.back().frame.control.type == AX25_I);
+			f.digi.txComplete(egress, true, 6);
+			const auto beforePoll = f.sent.size();
+			f.digi.expire(6 + Ax25Link::T1Ms);
+			f.verifyPoll(beforePoll, egress);
+			CHECK(!ingress.timerRunning());
+			f.digi.txComplete(egress, true, 7 + Ax25Link::T1Ms);
+			auto reply = incoming(AX25_RR, !forward, false);
+			reply.control.receive_sequence = lostData ? 0 : 1;
+			const auto beforeFinal = f.sent.size();
+			CHECK(f.digi.receive(reply, relay, false, 8 + Ax25Link::T1Ms));
+			CHECK(f.sent.size() == beforeFinal + (lostData ? 1 : 0));
+			if (lostData) {
+				CHECK(f.sent.back().segment == egress && f.sent.back().frame.control.type == AX25_I);
+				CHECK(f.sent.back().frame.control.send_sequence == 0);
+				CHECK(f.sent.back().information == std::vector<uint8_t>(payload, payload + sizeof(payload)));
+			}
+			const auto beforeDuplicate = f.sent.size();
+			f.receive(AX25_I, forward, true, 9 + Ax25Link::T1Ms);
+			CHECK(ingress.dataReceived() == 1 && ingress.duplicates() == 1);
+			CHECK(f.sent.size() == beforeDuplicate + 1);
+			CHECK(f.sent.back().segment != egress && f.sent.back().frame.control.type == AX25_RR);
+		}
+	}
+}
+
+TEST(ax25_digi_data_failure_releases_pair, "UNIT-AX25-SEGMENT-007", "Permanent data failure frees both segments and permits a fresh pair") {
+	for (const bool forward : {true, false}) {
+		Fixture f;
+		const uint8_t egress = forward ? 1 : 0;
+		const auto &ingress = forward ? f.digi.up() : f.digi.down();
+		const auto &failed = forward ? f.digi.down() : f.digi.up();
+		f.receive(AX25_SABM, true, true, 1);
+		f.digi.txComplete(0, true, 2);
+		f.digi.txComplete(1, true, 3);
+		f.receive(AX25_UA, false, false, 4);
+		CHECK(f.digi.receive(incoming(AX25_I, forward, true, false), relay, false, 5));
+		f.digi.txComplete(egress, true, 6);
+		auto queued = incoming(AX25_I, forward, true, false);
+		queued.control.send_sequence = 1;
+		CHECK(f.digi.receive(queued, relay, false, 7));
+		CHECK(ingress.hasRxData() && failed.dataPending());
+		uint32_t now = 6;
+		for (unsigned i = 0; i < Ax25Link::N2; ++i) {
+			now += Ax25Link::T1Ms;
+			const auto beforePoll = f.sent.size();
+			f.digi.expire(now++);
+			f.verifyPoll(beforePoll, egress);
+			f.digi.txComplete(egress, true, now);
+		}
+		// Exhaustion occurs while the shared pool cannot admit either DISC.
+		f.accept = false;
+		now += Ax25Link::T1Ms;
+		f.digi.expire(now);
+		CHECK(f.digi.active() && f.digi.nextWake(now) == Ax25Link::T2Ms);
+		CHECK(failed.state() == State::Down && failed.result() == Ax25Link::Result::Timeout);
+		CHECK(!failed.dataPending() && !ingress.hasRxData());
+		f.accept = true;
+		now += Ax25Link::T2Ms;
+		const auto beforeClose = f.sent.size();
+		f.digi.expire(now++);
+		CHECK(f.sent.size() == beforeClose + 2);
+		CHECK(f.sent[beforeClose].segment == 0 && f.sent.back().segment == 1);
+		CHECK(f.sent[beforeClose].frame.control.type == AX25_DISC && f.sent.back().frame.control.type == AX25_DISC);
+		CHECK(!ingress.hasRxData() && !failed.dataPending());
+		f.digi.txComplete(0, true, now++);
+		f.digi.txComplete(1, true, now++);
+		f.receive(AX25_UA, true, false, now++);
+		f.receive(AX25_UA, false, false, now++);
+		CHECK(!f.digi.active());
+		f.receive(AX25_SABM, true, true, now++);
+		f.digi.txComplete(0, true, now++);
+		f.digi.txComplete(1, true, now++);
+		f.receive(AX25_UA, false, false, now++);
+		CHECK(f.digi.up().state() == State::Up && f.digi.down().state() == State::Up);
+		CHECK(f.digi.up().rxSequence() == 0 && f.digi.down().rxSequence() == 0);
+		CHECK(!f.digi.up().hasRxData() && !f.digi.down().hasRxData());
+	}
 }

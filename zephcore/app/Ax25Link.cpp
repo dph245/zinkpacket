@@ -129,11 +129,12 @@ bool Ax25Link::disconnect()
 
 bool Ax25Link::disconnect(bool closeSetup, bool deferWhenFull)
 {
-	if (current != State::Up && !(closeSetup && current == State::Connecting)) return false;
+	if (current != State::Up &&
+	    !(closeSetup && (current == State::Connecting || releaseAfterFailure))) return false;
 	cancelQueued();
 	if (!emit(route, AX25_DISC, true, true)) {
-		if (deferWhenFull) return false;
-		finish(State::Down, Result::TxFailed);
+		if (current != State::Down || !deferWhenFull) finish(State::Down, Result::TxFailed);
+		releaseAfterFailure = deferWhenFull;
 		return false;
 	}
 	finish(State::Disconnecting, Result::None);
@@ -151,6 +152,8 @@ void Ax25Link::cancelQueued()
 void Ax25Link::finish(State state, Result result)
 {
 	setupTimedOut = current == State::Connecting && state == State::Down && result == Result::Timeout;
+	releaseAfterFailure = receiveMode != ReceiveMode::Endpoint && current == State::Up &&
+		state == State::Down && (result == Result::Timeout || result == Result::TxFailed);
 	waitingForAnswerDone = false;
 	cancelQueued();
 	t1Running = false;

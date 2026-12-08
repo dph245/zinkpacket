@@ -65,6 +65,7 @@ bool Ax25Digi::receive(const ax25_frame &frame, const ax25_address &digi, bool e
 	}
 	if (segment == Unmatched) return false;
 	if (extended) return inUse;
+	if ((segment == Upstream ? upstreamRelease : downstreamRelease).pending) return true;
 	// Both segments transmit the full address chain with the same PID and data.
 	if (frame.control.type == AX25_I &&
 	    AX25_MIN_FRAME_SIZE + viaCount * (AX25_CALLSIGN_SIZE + 1) +
@@ -91,19 +92,23 @@ void Ax25Digi::advance(uint32_t now)
 {
 	using State = Ax25Link::State;
 	if (!inUse) return;
-	if (upstream.state() == State::Down) {
-		if (downstream.state() == State::Up || downstream.state() == State::Connecting) close(downstream, now);
-	} else if (upstream.state() == State::Up && !downstreamStarted) {
+	if (upstream.state() == State::Up && !downstreamStarted) {
 		downstreamStarted = true;
 		downstream.connect(destination);
 	}
-	if (downstreamStarted && downstream.state() == State::Down && upstream.state() == State::Up) {
-		close(upstream, now);
+	const bool upstreamEnded = upstream.state() == State::Down;
+	const bool downstreamEnded = downstreamStarted && downstream.state() == State::Down;
+	if (upstreamRelease.pending || upstream.releaseAfterFailure ||
+	    (downstreamEnded && upstream.state() == State::Up)) {
+		close(upstream, upstreamRelease, now);
 	}
-	if (upstream.state() == State::Down && downstream.state() == State::Down) {
-		inUse = closePending = false;
+	if (downstreamRelease.pending || downstream.releaseAfterFailure ||
+	    (upstreamEnded && (downstream.state() == State::Up || downstream.state() == State::Connecting))) {
+		close(downstream, downstreamRelease, now);
 	}
-	const bool ready = upstream.state() == State::Up && downstream.state() == State::Up;
+	const bool releasing = upstreamRelease.pending || downstreamRelease.pending;
+	if (!releasing && upstream.state() == State::Down && downstream.state() == State::Down) inUse = false;
+	const bool ready = !releasing && upstream.state() == State::Up && downstream.state() == State::Up;
 	const auto mode = ready ? Ax25Link::ReceiveMode::Forward : Ax25Link::ReceiveMode::Held;
 	upstream.setReceiveMode(mode, now);
 	downstream.setReceiveMode(mode, now);
@@ -124,13 +129,18 @@ bool Ax25Digi::forward(Ax25Link &rx, Ax25Link &tx, uint32_t now)
 	return false;
 }
 
-void Ax25Digi::close(Ax25Link &link, uint32_t now)
+void Ax25Digi::close(Ax25Link &link, Release &release, uint32_t now)
 {
-	if (closePending && now - closeAttempted < Ax25Link::T2Ms) return;
-	if (!closePending) closeStarted = now;
-	closeAttempted = now;
-	closePending = !link.disconnect(true, now - closeStarted < Ax25Link::T1Ms);
-	if (closePending) link.t1Running = false;
+	using State = Ax25Link::State;
+	if (link.state() != State::Up && link.state() != State::Connecting && !link.releaseAfterFailure) {
+		release.pending = false;
+		return;
+	}
+	if (release.pending && now - release.attempted < Ax25Link::T2Ms) return;
+	if (!release.pending) release.started = now;
+	release.attempted = now;
+	link.disconnect(true, now - release.started < Ax25Link::T1Ms);
+	release.pending = link.releaseAfterFailure;
 }
 
 void Ax25Digi::txComplete(uint8_t segment, bool sent, uint32_t now)
@@ -148,10 +158,20 @@ void Ax25Digi::expire(uint32_t now)
 
 uint32_t Ax25Digi::nextWake(uint32_t now) const
 {
-	const auto first = upstream.nextWake(now), second = downstream.nextWake(now);
-	const auto linkWake = first < second ? first : second;
-	if (!closePending && !forwardPending) return linkWake;
-	const auto waited = now - (closePending ? closeAttempted : forwardAttempted);
-	const auto retry = waited < Ax25Link::T2Ms ? Ax25Link::T2Ms - waited : 0;
-	return retry < linkWake ? retry : linkWake;
+	uint32_t wake = upstream.nextWake(now);
+	const auto downstreamWake = downstream.nextWake(now);
+	if (downstreamWake < wake) wake = downstreamWake;
+	const Release *releases[] = {&upstreamRelease, &downstreamRelease};
+	for (const auto *release : releases) {
+		if (!release->pending) continue;
+		const auto waited = now - release->attempted;
+		const auto retry = waited < Ax25Link::T2Ms ? Ax25Link::T2Ms - waited : 0;
+		if (retry < wake) wake = retry;
+	}
+	if (forwardPending) {
+		const auto waited = now - forwardAttempted;
+		const auto retry = waited < Ax25Link::T2Ms ? Ax25Link::T2Ms - waited : 0;
+		if (retry < wake) wake = retry;
+	}
+	return wake;
 }

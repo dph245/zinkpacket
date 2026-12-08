@@ -26,14 +26,18 @@ private:
 	Segment match(const ax25_frame &frame) const;
 	bool start(const ax25_frame &frame, const ax25_address &digi);
 	void advance(uint32_t now);
-	void close(Ax25Link &link, uint32_t now);
+	struct Release {
+		uint32_t started = 0, attempted = 0;
+		bool pending = false;
+	};
+	void close(Ax25Link &link, Release &release, uint32_t now);
 	bool forward(Ax25Link &rx, Ax25Link &tx, uint32_t now);
 
 	Ax25Link upstream, downstream;
 	ax25_address source{}, destination{}, via[AX25_MAX_VIA]{};
 	uint8_t viaCount = 0, split = 0;
-	bool inUse = false, downstreamStarted = false, closePending = false;
-	uint32_t closeStarted = 0, closeAttempted = 0;
+	bool inUse = false, downstreamStarted = false;
+	Release upstreamRelease, downstreamRelease;
 	bool forwardPending = false;
 	uint32_t forwardAttempted = 0;
 };

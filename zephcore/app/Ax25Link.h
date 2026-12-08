@@ -109,7 +109,7 @@ private:
 	ax25_frame_type replyType = AX25_RR;
 	uint32_t t2Started = 0, answerStarted = 0;
 	bool answerFinal = false, waitingForAnswerDone = false;
-	bool setupTimedOut = false;
+	bool setupTimedOut = false, releaseAfterFailure = false;
 	uint32_t sentData = 0, repeatedData = 0, receivedData = 0, duplicateData = 0;
 	uint8_t txData[MaxInfo], rxData[MaxInfo];
 	uint8_t txPid[2], rxPid[2];
