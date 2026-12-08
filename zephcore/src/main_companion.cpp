@@ -965,7 +965,7 @@ static Ax25Link ax25_link([](const ax25_frame &frame, bool tracked, uint32_t lif
 	size_t length;
 	return ax25_encode(&frame, bytes, sizeof(bytes), &length) == AX25_OK &&
 		companion_mesh.queueAx25Link(bytes, length, tracked ? ax25_link_completed : nullptr, lifetime);
-}, [] { companion_mesh.cancelAx25LinkTx(); });
+}, [](bool queuedOnly) { return companion_mesh.cancelAx25LinkTx(queuedOnly); });
 
 static bool configure_ax25_link(const ax25_address &address);
 #if IS_ENABLED(CONFIG_ZEPHCORE_WA8DED)

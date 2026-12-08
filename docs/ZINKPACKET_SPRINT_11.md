@@ -99,3 +99,32 @@ TNC kann eine andere T1-Einstellung verwenden.
 
 Die Deltas beziehen sich auf `47371ca`. Bei den Heltec-Builds wächst
 zusätzlich `irom0_0_seg` um 464 B in beiden Profilen.
+
+## Nachreview von `f38ff8b`
+
+Die drei Reproduktionen wurden in den Hosttests übernommen. Alle drei
+schlugen auf `f38ff8b` fehl und bestehen mit den Korrekturen.
+
+| Regressionstest | Geprüftes Verhalten |
+| --- | --- |
+| `UNIT-DISPATCH-AX25-008` | A beendet den Verbindungsversuch bei 30.400 ms. B meldet erst bei 30.450 ms ein gesendetes UA. A bleibt getrennt und sendet DM mit F=0. B gibt den Link nach Empfang dieses DM ebenfalls frei. |
+| `UNIT-DISPATCH-AX25-009` | A verarbeitet ein gültiges UA bei 30.390 ms. Bei B läuft die Antwortfrist bei 30.400 ms ab. Der Dispatcher liefert TX_DONE bei 30.401 ms. Der ausstehende TX-Abschluss bleibt erhalten, beide Links sind danach verbunden. |
+| `UNIT-WA8DED-007` | Auf die I-Frames mit N(S)=0, 2 und 1 folgen ein REJ und ein RNR, solange der Host den ersten Frame nicht abgeholt hat. `L` liefert Status 13. Der bestehende Fall ohne offenes REJ liefert weiter Status 7. |
+
+Die Antwortfrist begrenzt das Einreihen und den Sendestart. Nach einem
+vom Dispatcher akzeptierten Sendestart entscheidet der Funkabschluss
+über den lokalen Zustand. Bei abweichenden Fristen stellt der Austausch
+des DM den gemeinsamen getrennten Zustand wieder her, sobald das DM
+empfangen wurde. Das Nachreview verwendet dafür den bestehenden
+AX.25-Link-Layer und den gemeinsamen Dispatcher.
+[AX.25 2.2, §§ 6.3.5–6.3.6 und Figure C4.5](https://files.tapr.org/tech_docs/AX25/AX25.2.2.pdf) ·
+[WA8DED Host Mode User’s Guide, Kapitel 7](https://www.ir3ip.net/iw3fqg/doc/wa8ded.htm#CH7)
+
+300 von 300 Hosttests bestanden regulär und unter ASan/UBSan bei
+deaktivierter Lecksuche. Die Firmware-Builds deckten Heltec V3 Companion
+BLE und WLAN, ThinkNode M1 Companion, Repeater und Room Server sowie
+RAK4631 Forwarder mit RAK13300 ab. In den Companion-Builds blieben die
+statische RAM-Belegung und die ausgewiesene FLASH-Region gleich.
+Bei Heltec wuchs der separat ausgewiesene IROM um 176 B (BLE) bzw. 144 B
+(WLAN). Die Korrekturen wurden im Rahmen des Nachreviews auf dem Host
+geprüft.

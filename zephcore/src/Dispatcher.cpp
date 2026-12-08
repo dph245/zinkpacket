@@ -802,10 +802,11 @@ void Dispatcher::finishAx25LinkTx(Packet* packet, bool sent) {
 }
 
 // ZEPHCORE: a late Final can supersede a queued retry. An already started
-// transmit keeps its normal radio and airtime lifecycle, with no link callback.
-void Dispatcher::cancelAx25LinkTx() {
+// transmit keeps its radio lifecycle. A queue deadline preserves its callback.
+bool Dispatcher::cancelAx25LinkTx(bool queuedOnly) {
   auto* packet = ax25_link_tx;
-  if (!packet) return;
+  if (!packet) return true;
+  if (queuedOnly && packet == outbound) return false;
   ax25_link_tx = nullptr;
   ax25_link_done = nullptr;
   for (int i = 0; i < _mgr->getOutboundTotal(); ++i) {
@@ -814,6 +815,7 @@ void Dispatcher::cancelAx25LinkTx() {
       break;
     }
   }
+  return true;
 }
 
 // ZEPHCORE: the AX.25 owner changes only at an idle boundary, independently of MeshCore.

@@ -31,9 +31,10 @@ See the [ZephCore 1.19.0 release notes](RELEASE_NOTES_1.19.0-zephcore.md).
   over BLE. [WA8DED commands and XPacket setup](../docs/ZINKPACKET_SPRINT_10.md)
 
 - AX.25 waits for on-air UA completion before reporting an incoming
-  connection. Pending setup and release replies expire after a bounded
-  window. WA8DED keeps received data within its link session and reports
-  local receive backpressure in channel status.
+  connection. The reply deadline only cancels queued UA frames. Stations
+  recover from late setup UA frames with DM. WA8DED keeps received data
+  within its link session and reports status 13 if local receive
+  backpressure and an open REJ coincide.
 
 ## Radio
 

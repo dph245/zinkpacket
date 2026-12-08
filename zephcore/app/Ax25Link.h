@@ -13,7 +13,7 @@ public:
 	static constexpr size_t MaxInfo = AX25_MAX_FRAME_SIZE - AX25_MIN_FRAME_SIZE - 1;
 
 	// Tracked frames receive one terminal transmit result. A response can also have a TX deadline.
-	Ax25Link(bool (*send)(const ax25_frame &, bool, uint32_t), void (*cancel)()) : send(send), cancel(cancel) {}
+	Ax25Link(bool (*send)(const ax25_frame &, bool, uint32_t), bool (*cancel)(bool queuedOnly)) : send(send), cancel(cancel) {}
 
 	bool configure(const ax25_address &address);
 	bool connect(const ax25_address &address);
@@ -41,6 +41,7 @@ public:
 	unsigned dataRetries() const { return recoveryCount; }
 	bool peerIsBusy() const { return peerBusy; }
 	bool localIsBusy() const { return localBusy; }
+	bool rejectPending() const { return rejectSent; }
 	unsigned txSequence() const { return vs; }
 	unsigned txAcknowledged() const { return va; }
 	unsigned rxSequence() const { return vr; }
@@ -68,7 +69,7 @@ private:
 	void finish(State state, Result result);
 
 	bool (*send)(const ax25_frame &, bool, uint32_t);
-	void (*cancel)();
+	bool (*cancel)(bool queuedOnly);
 	ax25_address local{}, peer{};
 	State current = State::Down;
 	Result lastResult = Result::None;
@@ -83,7 +84,8 @@ private:
 	bool replyPending = false, replyFinal = false;
 	ax25_frame_type replyType = AX25_RR;
 	uint32_t t2Started = 0, answerStarted = 0;
-	bool answerFinal = false;
+	bool answerFinal = false, waitingForAnswerDone = false;
+	bool setupTimedOut = false;
 	uint32_t sentData = 0, repeatedData = 0, receivedData = 0, duplicateData = 0;
 	uint8_t txData[MaxInfo], rxData[MaxInfo];
 	uint8_t txLength = 0, rxLength = 0, rxOffset = 0;

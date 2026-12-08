@@ -22,7 +22,7 @@ Ax25Link link()
 		if (!queueAvailable) return false;
 		outgoing.push_back(frame);
 		return true;
-	}, [] { ++cancelled; });
+	}, [](bool) { ++cancelled; return true; });
 	CHECK(result.configure(local));
 	return result;
 }

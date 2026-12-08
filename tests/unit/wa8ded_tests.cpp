@@ -39,7 +39,7 @@ struct Fixture {
 		CHECK(ax25_encode(&frame, bytes, sizeof(bytes), &length) == AX25_OK);
 		radio.assign(bytes, bytes + length);
 		return true;
-	}, [] {}};
+	}, [](bool) { return true; }};
 	Wa8dedHost host{stream, link, [](const ax25_address &address) { return activeLink->configure(address); }};
 	Fixture() { activeLink = &link; radio.clear(); }
 	void feed(std::initializer_list<uint8_t> bytes) {
@@ -228,4 +228,24 @@ TEST(wa8ded_local_busy, "UNIT-WA8DED-006", "Status L reports local busy until th
 	f.reply({1, 7, 0, 'A'});
 	f.cmd(1, "L");
 	f.reply(1, 1, "1 0 0 0 0 4");
+}
+
+
+TEST(wa8ded_rej_local_busy, "UNIT-WA8DED-007", "Status L reports 13 when local busy overlaps an open REJ") {
+	Fixture f;
+	f.enter();
+	CHECK(f.link.configure(local));
+	f.incoming(AX25_SABM, true);
+	f.link.txComplete(true, 101);
+	const uint8_t payload[] = {'A'};
+	f.incoming(AX25_I, true, payload, sizeof(payload), 0);
+	f.incoming(AX25_I, true, payload, sizeof(payload), 2);
+	ax25_frame response{};
+	CHECK(ax25_decode(radio.data(), radio.size(), &response) == AX25_OK);
+	CHECK(response.control.type == AX25_REJ);
+	f.incoming(AX25_I, true, payload, sizeof(payload), 1);
+	CHECK(ax25_decode(radio.data(), radio.size(), &response) == AX25_OK);
+	CHECK(response.control.type == AX25_RNR && f.link.localIsBusy() && f.link.rxSequence() == 1);
+	f.cmd(1, "L");
+	f.reply(1, 1, "1 1 0 0 0 13");
 }
