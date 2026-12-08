@@ -396,8 +396,11 @@ a UART text console.
 | `set ax25.local off` | Restores transparent KISS under the same idle conditions. KISS is also the default at boot. |
 | `ax25 connect CALL[-SSID]` | Queues SABM for the specified direct peer while the firmware link is down. |
 | `ax25 disconnect` | Queues DISC for the current connected peer. |
+| `ax25 sendhex HEX` | Queues 1–60 data bytes as pairs of hexadecimal digits. One I frame may be outstanding. |
+| `ax25 read` | Consumes up to 60 received bytes as `more=0 data=HEX` or `more=1 data=HEX`. Repeat while `more=1`. Returns `empty` when no frame is waiting. |
+| `get ax25.data` | Shows modulo-8 V(S), V(A) and V(R), pending data, peer busy state and data counters. |
 
-These settings and the link state are volatile. See [Sprint 8](ZINKPACKET_SPRINT_8.md) for timer and ownership details.
+These settings and the link state are volatile. See [Sprint 8](ZINKPACKET_SPRINT_8.md) for ownership and [Sprint 9](ZINKPACKET_SPRINT_9.md) for data transfer.
 
 ## Companion Extras (ZInkCore only)
 

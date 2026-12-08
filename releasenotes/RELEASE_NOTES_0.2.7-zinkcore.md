@@ -9,3 +9,6 @@
 - ZInkPacket Heltec KISS profiles can establish and release one direct
   modulo-8 AX.25 link from the local Companion CLI. Transparent KISS is
   the default at boot. [Commands and test results](../docs/ZINKPACKET_SPRINT_8.md)
+- The ZInkPacket AX.25 link can send and receive binary data from the
+  local CLI with one outstanding I frame and RR/RNR/REJ flow control.
+  [Commands and hardware results](../docs/ZINKPACKET_SPRINT_9.md)
