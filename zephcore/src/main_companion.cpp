@@ -49,6 +49,31 @@ LOG_MODULE_REGISTER(zephcore_main, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
 #if IS_ENABLED(CONFIG_ZEPHCORE_COMPANION_WIFI)
 #include <app/CompanionWifi.h>
 #endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS)
+#include <app/Ax25Kiss.h>
+#include <adapters/transport/ZephyrUartStream.h>
+
+#if DT_HAS_CHOSEN(zephcore_kiss_uart)
+#define AX25_KISS_UART DT_CHOSEN(zephcore_kiss_uart)
+#elif DT_HAS_CHOSEN(zephcore_companion_uart)
+#define AX25_KISS_UART DT_CHOSEN(zephcore_companion_uart)
+#else
+#define AX25_KISS_UART DT_CHOSEN(zephyr_console)
+#endif
+
+#if DT_HAS_CHOSEN(zephyr_console)
+BUILD_ASSERT(!IS_ENABLED(CONFIG_UART_CONSOLE) ||
+	     !DT_SAME_NODE(AX25_KISS_UART, DT_CHOSEN(zephyr_console)),
+	     "KISS needs a UART separate from the console");
+#endif
+#if DT_HAS_CHOSEN(zephyr_shell_uart)
+BUILD_ASSERT(!IS_ENABLED(CONFIG_SHELL_BACKEND_SERIAL) ||
+	     !DT_SAME_NODE(AX25_KISS_UART, DT_CHOSEN(zephyr_shell_uart)),
+	     "KISS needs a UART separate from the shell");
+#endif
+
+static void process_kiss_rx();
+#endif
 
 #if ZEPHCORE_USB_STACK
 #include <ZephyrUSBCDC.h>
@@ -430,6 +455,9 @@ static void mesh_event_loop(void)
 		if (events & (MESH_EVENT_BLE_RX | MESH_EVENT_CONTACT_ITER |
 			      MESH_EVENT_HOUSEKEEPING)) {
 			process_companion_rx();
+#if IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS)
+			process_kiss_rx();
+#endif
 #if ZEPHCORE_USB_STACK
 			struct companion_cli_line c;
 			while (k_msgq_get(&companion_cli_queue, &c, K_NO_WAIT) == 0) {
@@ -623,6 +651,16 @@ static bool companion_transport_tx_idle(void)
 	return true;
 }
 
+#if IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS)
+static ZephyrUartStream kiss_uart;
+static Ax25Kiss ax25_kiss(kiss_uart, companion_mesh);
+
+static void process_kiss_rx()
+{
+	ax25_kiss.poll();
+}
+#endif
+
 static CompanionCLICallbacks companion_cli_cbs(data_store, companion_mesh, lora_radio, zephyr_board,
 					       ms_clock, packet_mgr, companion_transport_tx_idle);
 /* No region map and no client ACL: a companion has neither (nullptr both). */
@@ -800,6 +838,12 @@ static void companion_cli_exec(const char *line, uint32_t sender_timestamp,
 			       uint8_t reply_hdr_used, char *reply)
 {
 	reply[0] = '\0';
+#if IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS)
+	if (sender_timestamp == 0 && strcmp(line, "get kiss.stats") == 0) {
+		ax25_kiss.formatStats(reply, CLI_REPLY_SIZE);
+		return;
+	}
+#endif
 	if (handle_vcontact_cli(line, reply)) {
 		return;
 	}
@@ -902,7 +946,7 @@ static void ax25_uart_command(const char *command, char *reply)
 	size_t length;
 	if (ax25_encode(&ui, frame, sizeof(frame), &length) != AX25_OK) {
 		strcpy(reply, "Error: invalid AX25 address or information length");
-	} else if (companion_mesh.queueAx25Ui(frame, length)) {
+	} else if (companion_mesh.queueAx25(frame, length)) {
 		strcpy(reply, "OK - AX25 UI queued");
 	} else {
 		strcpy(reply, "Error: AX25 queue full or channel/airtime outside SRD profile");
@@ -1307,6 +1351,14 @@ int main(void)
 	zephyr_board.setAdcMultiplier(companion_mesh.prefs.adc_multiplier);
 
 	k_event_init(&mesh_events);
+
+#if IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS)
+	if (kiss_uart.begin(DEVICE_DT_GET(AX25_KISS_UART), link_on_rx, nullptr)) {
+		companion_mesh.setAx25RxCallback([](const uint8_t *frame, size_t length) {
+			ax25_kiss.onPacket(frame, length);
+		});
+	}
+#endif
 
 	ui_mesh_actions_init(&mesh_events, MESH_EVENT_UI_ACTION,
 			     &companion_mesh, &data_store,

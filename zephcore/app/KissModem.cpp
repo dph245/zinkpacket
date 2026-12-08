@@ -67,49 +67,6 @@ void KissModem::popTxFrame() {
   _tx_frame_count--;
 }
 
-uint16_t KissModem::appendEscapedByte(uint8_t* dest, uint16_t idx, uint16_t max_len, uint8_t b) {
-  if (b == KISS_FEND || b == KISS_FESC) {
-    if (idx + 2 > max_len) {
-      return 0;
-    }
-    dest[idx++] = KISS_FESC;
-    dest[idx++] = (b == KISS_FEND) ? KISS_TFEND : KISS_TFESC;
-    return idx;
-  }
-  if (idx + 1 > max_len) {
-    return 0;
-  }
-  dest[idx++] = b;
-  return idx;
-}
-
-uint16_t KissModem::encodeFrame(uint8_t type, const uint8_t* data, uint16_t len, uint8_t* dest, uint16_t max_len) {
-  if (max_len < KISS_FRAME_BOUNDARY_BYTES) {
-    return 0;
-  }
-
-  uint16_t idx = 0;
-  dest[idx++] = KISS_FEND;
-
-  idx = appendEscapedByte(dest, idx, max_len, type);
-  if (idx == 0) {
-    return 0;
-  }
-
-  for (uint16_t i = 0; i < len; i++) {
-    idx = appendEscapedByte(dest, idx, max_len, data[i]);
-    if (idx == 0) {
-      return 0;
-    }
-  }
-
-  if (idx + 1 > max_len) {
-    return 0;
-  }
-  dest[idx++] = KISS_FEND;
-  return idx;
-}
-
 bool KissModem::tryFlushFrames() {
   while (_tx_frame_count > 0) {
     const uint8_t idx = _tx_frame_head;
@@ -157,7 +114,7 @@ bool KissModem::queueFrame(uint8_t type, const uint8_t* data, uint16_t len, bool
     return false;
   }
   const uint8_t idx = _tx_frame_tail;
-  uint16_t frame_len = encodeFrame(type, data, len, _tx_frame_buf[idx], sizeof(_tx_frame_buf[idx]));
+  uint16_t frame_len = kissEncodeFrame(type, data, len, _tx_frame_buf[idx], sizeof(_tx_frame_buf[idx]));
   if (frame_len == 0) {
     return false;
   }
