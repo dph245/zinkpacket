@@ -53,6 +53,8 @@ add_executable(zephcore_unit
   unit/route_hold_tests.cpp
   unit/ax25_link_tests.cpp
   ${PRODUCTION}/app/Ax25Link.cpp
+  unit/wa8ded_tests.cpp
+  ${PRODUCTION}/app/Wa8dedHost.cpp
   unit/chat_contacts_tests.cpp
   unit/client_acl_tests.cpp
   unit/env_sensor_tests.cpp

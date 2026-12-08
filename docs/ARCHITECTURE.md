@@ -287,6 +287,11 @@ The [data path](ZINKPACKET_SPRINT_9.md) adds one outstanding I frame with
 modulo-8 sequence numbers, RR/RNR/REJ, and a one-frame receive mailbox.
 The same one-shot event wakes the mesh thread at the next T1 or T2 deadline.
 
+The [WA8DED adapter](ZINKPACKET_SPRINT_10.md) can take over the Heltec
+BLE profile's AX.25 UART at an idle boundary. The adapter parses host
+requests on the mesh thread and exposes the same link as channel 1.
+The UART stays in transparent KISS mode by default.
+
 The Dispatcher runs a tight loop:
 
 ```

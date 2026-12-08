@@ -87,11 +87,19 @@ BUILD_ASSERT(CONFIG_ZEPHCORE_AX25_KISS_TCP_PORT != CONFIG_ZEPHCORE_TCP_PORT,
 static void process_ax25_timer();
 static bool ax25_link_cli(const char *line, char *reply);
 #endif
+#if IS_ENABLED(CONFIG_ZEPHCORE_WA8DED)
+#include <app/Wa8dedHost.h>
+static bool process_wa8ded();
+#endif
 
 #define ZEPHCORE_KISS_ACTIVE (IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS) || \
 			      IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS_TCP))
 #if ZEPHCORE_KISS_ACTIVE
 static void process_kiss_rx();
+#endif
+
+#if ZEPHCORE_USB_STACK || IS_ENABLED(CONFIG_ZEPHCORE_AX25_LINK)
+#include <app/Ax25Address.h>
 #endif
 
 #if ZEPHCORE_USB_STACK
@@ -692,6 +700,12 @@ static TcpAx25Kiss ax25_kiss(companion_mesh);
 #if ZEPHCORE_KISS_ACTIVE
 static void process_kiss_rx()
 {
+#if IS_ENABLED(CONFIG_ZEPHCORE_WA8DED)
+	if (process_wa8ded()) {
+		ble_ax25_kiss.poll();
+		return;
+	}
+#endif
 #if IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS_BLE)
 	if (kiss_uart_ready) ax25_kiss.poll();
 	ble_ax25_kiss.poll();
@@ -937,35 +951,6 @@ static void companion_cli_exec(const char *line, uint32_t sender_timestamp,
 	companion_cli.handleCommand(sender_timestamp, line, reply);
 }
 
-#if ZEPHCORE_USB_STACK || IS_ENABLED(CONFIG_ZEPHCORE_AX25_LINK)
-static bool parse_ax25_address(const char *begin, const char *end, ax25_address &address)
-{
-	while (begin != end && *begin != '-') {
-		if (address.callsign_length == AX25_CALLSIGN_SIZE) {
-			return false;
-		}
-		address.callsign[address.callsign_length++] = *begin++;
-	}
-	if (address.callsign_length == 0) {
-		return false;
-	}
-	if (begin == end) {
-		return true;
-	}
-	++begin;
-	if (end - begin < 1 || end - begin > 2) {
-		return false;
-	}
-	while (begin != end) {
-		if (*begin < '0' || *begin > '9') {
-			return false;
-		}
-		address.ssid = 10 * address.ssid + (*begin++ - '0');
-	}
-	return address.ssid <= 15;
-}
-#endif
-
 #if IS_ENABLED(CONFIG_ZEPHCORE_AX25_LINK)
 static void ax25_timer_wake(struct k_timer *)
 {
@@ -982,8 +967,17 @@ static Ax25Link ax25_link([](const ax25_frame &frame, bool tracked) {
 		companion_mesh.queueAx25Link(bytes, length, tracked ? ax25_link_completed : nullptr);
 }, [] { companion_mesh.cancelAx25LinkTx(); });
 
+static bool configure_ax25_link(const ax25_address &address);
+#if IS_ENABLED(CONFIG_ZEPHCORE_WA8DED)
+static bool ax25_uart_wa8ded;
+static Wa8dedHost wa8ded(kiss_uart, ax25_link, configure_ax25_link);
+#endif
+
 static void update_ax25_timer()
 {
+#if IS_ENABLED(CONFIG_ZEPHCORE_WA8DED)
+	if (ax25_uart_wa8ded) wa8ded.observeLink();
+#endif
 	const auto delay = ax25_link.nextWake(k_uptime_get_32());
 	if (delay != Ax25Link::NoWake) {
 		k_timer_start(&ax25_timer, K_MSEC(MAX(delay, 1U)), K_NO_WAIT);
@@ -991,6 +985,69 @@ static void update_ax25_timer()
 		k_timer_stop(&ax25_timer);
 	}
 }
+
+static bool ax25_link_idle()
+{
+	return ax25_link.state() == Ax25Link::State::Down && companion_mesh.ax25TxIdle();
+}
+
+static bool configure_ax25_link(const ax25_address &address)
+{
+	if (!ax25_link_idle()) {
+		const auto &local = ax25_link.localAddress();
+		return address.callsign_length && address.callsign_length == local.callsign_length &&
+			address.ssid == local.ssid && !memcmp(address.callsign, local.callsign, local.callsign_length);
+	}
+	if (!ax25_link.configure(address)) return false;
+	bool ownsAx25 = ax25_link.enabled();
+#if IS_ENABLED(CONFIG_ZEPHCORE_WA8DED)
+	ownsAx25 |= ax25_uart_wa8ded;
+#endif
+	companion_mesh.setAx25LinkRx(ownsAx25 ? +[](const ax25_frame &frame) {
+		ax25_link.receive(frame, k_uptime_get_32());
+		update_ax25_timer();
+	} : nullptr);
+	return true;
+}
+
+#if IS_ENABLED(CONFIG_ZEPHCORE_WA8DED)
+static bool process_wa8ded()
+{
+	if (!ax25_uart_wa8ded) return false;
+	wa8ded.poll(k_uptime_get_32());
+	update_ax25_timer();
+	return true;
+}
+
+static bool ax25_uart_cli(const char *line, char *reply)
+{
+	if (strcmp(line, "get ax25.uart") == 0) {
+		strcpy(reply, ax25_uart_wa8ded ? "wa8ded" : "kiss");
+		return true;
+	}
+	constexpr char setUart[] = "set ax25.uart ";
+	if (strncmp(line, setUart, sizeof(setUart) - 1) != 0) return false;
+	const char *arg = line + sizeof(setUart) - 1;
+	const bool wa8dedRequested = strcmp(arg, "wa8ded") == 0;
+	if (!wa8dedRequested && strcmp(arg, "kiss") != 0) {
+		strcpy(reply, "Usage: set ax25.uart kiss|wa8ded");
+		return true;
+	}
+	if (wa8dedRequested != ax25_uart_wa8ded) {
+		if (!kiss_uart_ready || !kiss_uart.txIdle() || !ax25_link_idle()) {
+			strcpy(reply, "Error: AX25 UART, link or transmit is busy");
+			return true;
+		}
+		for (int pending = kiss_uart.available(); pending > 0; --pending) kiss_uart.read();
+		ax25_kiss.resetInput();
+		wa8ded.reset();
+		ax25_uart_wa8ded = wa8dedRequested;
+		configure_ax25_link({});
+	}
+	strcpy(reply, wa8dedRequested ? "OK - AX25 UART WA8DED" : "OK - AX25 UART KISS");
+	return true;
+}
+#endif
 
 static void ax25_link_completed(bool sent, uint32_t now)
 {
@@ -1014,7 +1071,9 @@ static int ax25_hex_digit(char c)
 
 static bool ax25_link_cli(const char *line, char *reply)
 {
-	using State = Ax25Link::State;
+#if IS_ENABLED(CONFIG_ZEPHCORE_WA8DED)
+	if (ax25_uart_cli(line, reply)) return true;
+#endif
 	constexpr size_t cliDataBytes = 60;
 	if (strcmp(line, "get ax25.data") == 0) {
 		snprintf(reply, CLI_REPLY_SIZE,
@@ -1062,7 +1121,11 @@ static bool ax25_link_cli(const char *line, char *reply)
 	}
 	if (strcmp(line, "get ax25.link") == 0) {
 		if (!ax25_link.enabled()) {
+#if IS_ENABLED(CONFIG_ZEPHCORE_WA8DED)
+			strcpy(reply, ax25_uart_wa8ded ? "mode=wa8ded state=down" : "mode=kiss");
+#else
 			strcpy(reply, "mode=kiss");
+#endif
 			return true;
 		}
 		static const char *const states[] = {"down", "connecting", "up", "disconnecting"};
@@ -1083,17 +1146,17 @@ static bool ax25_link_cli(const char *line, char *reply)
 	if (strncmp(line, setLocal, sizeof(setLocal) - 1) == 0) {
 		const char *arg = line + sizeof(setLocal) - 1;
 		ax25_address address{};
-		if (ax25_link.state() != State::Down || !companion_mesh.ax25TxIdle()) {
+		if (!ax25_link_idle()) {
 			strcpy(reply, "Error: AX25 link or transmit active");
 		} else if ((strcmp(arg, "off") != 0 && !parse_ax25_address(arg, arg + strlen(arg), address)) ||
-			   !ax25_link.configure(address)) {
+			   !configure_ax25_link(address)) {
 			strcpy(reply, "Usage: set ax25.local CALL[-SSID]|off");
 		} else {
-			companion_mesh.setAx25LinkRx(ax25_link.enabled() ? +[](const ax25_frame &frame) {
-				ax25_link.receive(frame, k_uptime_get_32());
-				update_ax25_timer();
-			} : nullptr);
-			strcpy(reply, ax25_link.enabled() ? "OK - AX25 link mode" : "OK - AX25 KISS mode");
+			if (ax25_link.enabled()) strcpy(reply, "OK - AX25 link mode");
+#if IS_ENABLED(CONFIG_ZEPHCORE_WA8DED)
+			else if (ax25_uart_wa8ded) strcpy(reply, "OK - AX25 local address cleared");
+#endif
+			else strcpy(reply, "OK - AX25 KISS mode");
 		}
 		return true;
 	}
@@ -1551,7 +1614,11 @@ int main(void)
 	k_event_init(&mesh_events);
 
 #if IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS_BLE)
+#if IS_ENABLED(CONFIG_ZEPHCORE_WA8DED)
+	kiss_uart_ready = kiss_uart.begin(DEVICE_DT_GET(AX25_KISS_UART), link_on_rx, link_on_rx);
+#else
 	kiss_uart_ready = kiss_uart.begin(DEVICE_DT_GET(AX25_KISS_UART), link_on_rx, nullptr);
+#endif
 	if (!kiss_uart_ready) LOG_ERR("AX.25 KISS UART could not start");
 	ble_ax25_kiss.start(link_on_rx);
 	companion_mesh.setAx25RxCallback([](const uint8_t *frame, size_t length) {
