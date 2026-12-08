@@ -262,6 +262,7 @@ protected:
 	uint32_t getInitialFloodJitter(const mesh::Packet *packet) override;
 
 	uint8_t getDutyCyclePercent() const override;
+	bool isSrdTxBand() const override;
 	uint32_t getLbtCeilingMs() const override { return (uint32_t)prefs.cad_ceiling * 1000U; }
 	uint8_t getExtraAckTransmitCount() const override;
 

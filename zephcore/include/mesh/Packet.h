@@ -45,6 +45,7 @@ public:
   Packet();
 
   uint8_t header;
+  bool _zc_ax25_tx = false;  // ZEPHCORE: TX queue only, never on the wire.
   // ZEPHCORE: path_len stays uint8_t (the wire byte); upstream widened it to
   // uint16_t, which changes the wrap behaviour of the TRACE path arithmetic.
   uint16_t payload_len;

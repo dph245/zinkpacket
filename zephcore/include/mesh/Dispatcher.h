@@ -87,6 +87,8 @@ public:
 
   virtual float getLastRSSI() const { return 0; }
   virtual float getLastSNR() const { return 0; }
+  virtual uint32_t getActiveFrequencyHz() const { return 0; }
+  virtual uint16_t getActiveBandwidthKHzX10() const { return 0; }
 
   // ZEPHCORE: radio extensions used by the Dispatcher and the roles.
 
@@ -213,6 +215,10 @@ typedef uint32_t  DispatcherAction;
 class Dispatcher {
   Packet* outbound;  // current outbound packet
   uint32_t outbound_expiry, outbound_start, total_air_time, rx_air_time;
+  // ZEPHCORE: freeze the modem estimate at TX start and pace the SRD band
+  // from TX settlement. MeshCore and AX.25 use the same per-radio state.
+  uint32_t outbound_airtime = 0, srd_tx_resume = 0, n_sent_ax25 = 0;
+  bool outbound_in_srd_band = false, srd_tx_hold = false;
   uint32_t next_tx_time;
   uint32_t cad_busy_start;
   uint32_t radio_nonrx_start;
@@ -272,6 +278,8 @@ protected:
   // ZEPHCORE: duty cycle as a percentage (upstream: getAirtimeBudgetFactor);
   // admin packets are exempt from the budget gate.
   virtual uint8_t getDutyCyclePercent() const;
+  // True if the current occupied channel fits the 869.4–869.65 MHz SRD band.
+  virtual bool isSrdTxBand() const { return false; }
   static bool isAdminPacket(const Packet* pkt);
   // How long the driver's LBT may refuse every transmit before we conclude the
   // detector is too sensitive and relax it one step (see checkSend()).
@@ -317,16 +325,19 @@ public:
   Packet* obtainNewPacket();
   void releasePacket(Packet* packet);
   void sendPacket(Packet* packet, uint8_t priority, uint32_t delay_millis=0);
+  bool queueAx25Ui(const uint8_t* frame, size_t length);
 
   uint32_t getTotalAirTime() const { return total_air_time; }
   uint32_t getReceiveAirTime() const {return rx_air_time; }
   uint32_t getRemainingTxBudget() const { return tx_budget_ms; }
   uint32_t getNumSentFlood() const { return n_sent_flood; }
   uint32_t getNumSentDirect() const { return n_sent_direct; }
+  uint32_t getNumSentAx25() const { return n_sent_ax25; }
   uint32_t getNumRecvFlood() const { return n_recv_flood; }
   uint32_t getNumRecvDirect() const { return n_recv_direct; }
   void resetStats() {
     n_sent_flood = n_sent_direct = n_recv_flood = n_recv_direct = 0;
+    n_sent_ax25 = 0;
     _err_flags = 0;
     resetLbtStats();  // ZEPHCORE: `clear stats` covers `get lbt.stats` too
   }
@@ -361,6 +372,7 @@ private:
   // refusal escalation).
   uint32_t getMaxTxBudgetMs() const;
   bool txBudgetAllowsSend(uint32_t now);
+  void accountTx();
   void onLbtRefused(uint32_t now, int len, uint32_t rx_seq);
   void waitForRxEnd(uint32_t rx_seq) { wait_rx_end = true; rx_end_seq_seen = rx_seq; }
   // Hold every transmit until t. The only writer of next_tx_time after begin().

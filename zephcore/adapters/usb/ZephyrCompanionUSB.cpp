@@ -105,6 +105,7 @@ static bool usb_link_up;
 /* CLI text line callback — fired when a complete line arrives in text mode. */
 static void (*s_cli_line_cb)(const char *line);
 static char usb_text_line[USB_TEXT_LINE_MAX];
+static bool usb_text_overflow;
 static uint8_t usb_text_len;
 
 /* Banner shown once per text-CLI session, matching the repeater's serial CLI so
@@ -270,6 +271,7 @@ static void usb_rx_work_fn(struct k_work *work)
 					/* Arm the inactivity watchdog so a stray byte resyncs
 					 * to IDLE on its own. */
 					usb_text_len = 0;
+					usb_text_overflow = false;
 					usb_text_line[usb_text_len++] = (char)byte;
 					usb_frame_start_time = k_uptime_get_32();
 					usb_rx_st = USB_RX_TEXT;
@@ -294,7 +296,10 @@ static void usb_rx_work_fn(struct k_work *work)
 				 * is safe beside a live BLE or WiFi app. The reply emits its
 				 * own leading CRLF, so the Enter keystroke itself is not
 				 * echoed — matching the repeater. */
-				if (usb_text_len > 0) {
+				if (usb_text_overflow) {
+					static const char error[] = "\r\n  -> Error: command too long\r\n";
+					usb_cli_echo(error, sizeof(error) - 1);
+				} else if (usb_text_len > 0) {
 					usb_text_line[usb_text_len] = '\0';
 					usb_session_begin((uint8_t)usb_text_line[0], true);
 					if (s_cli_line_cb) {
@@ -313,6 +318,8 @@ static void usb_rx_work_fn(struct k_work *work)
 				if (usb_text_len < USB_TEXT_LINE_MAX - 1) {
 					usb_text_line[usb_text_len++] = (char)byte;
 					usb_cli_echo((const char *)&byte, 1);
+				} else {
+					usb_text_overflow = true;
 				}
 			}
 			break;

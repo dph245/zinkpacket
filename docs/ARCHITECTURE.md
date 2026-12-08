@@ -258,6 +258,11 @@ or Companion protocol.
 The [Sprint 2 report](ZINKPACKET_SPRINT_2.md) describes the console fields
 and the Heltec verification.
 
+For TX the same Dispatcher queues MeshCore packets and encoded AX.25 UI
+frames. AX.25 is passed to the existing LoRa send call with its own FCS.
+Both protocols share the TX lifecycle, estimated airtime accounting and
+Companion pacing in the supported SRD band. See [Sprint 3](ZINKPACKET_SPRINT_3.md).
+
 The Dispatcher runs a tight loop:
 
 ```

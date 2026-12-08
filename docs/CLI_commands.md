@@ -370,6 +370,19 @@ Companion builds of boards whose `zephcore.yml` declares `capabilities: wifi: tr
 
 ---
 
+## AX.25 UI in ZInkPacket
+
+The wired text CLI accepts `ax25 send SOURCE[-SSID] DEST[-SSID] TEXT`.
+Use uppercase alphanumeric callsigns of one to six characters and optional
+SSIDs from 0 to 15. The command creates an AX.25 UI frame with PID `F0`.
+Keep the complete command to 127 printable ASCII characters. A longer line
+is rejected. The reply confirms queueing. `ax25 stats` reports completed
+AX.25 sends and the shared estimated TX airtime in milliseconds.
+
+On the Heltec V3, use the [UART/BLE Companion build](ZINKPACKET_SPRINT_3.md)
+at 115200 baud, 8N1. AX.25 TX accepts LoRa channels whose nominal bandwidth
+fits entirely within 869.4–869.65 MHz.
+
 ## Companion Extras (ZInkCore only)
 
 Companion builds only. Local only: they run from USB and the app's CLI, and a remote contact gets `Unknown command` even with remote CLI permission. Every `set` here is persisted.

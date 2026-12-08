@@ -52,6 +52,7 @@ LOG_MODULE_REGISTER(zephcore_main, CONFIG_ZEPHCORE_MAIN_LOG_LEVEL);
 
 #if ZEPHCORE_USB_STACK
 #include <ZephyrUSBCDC.h>
+#include <zephpacket/ax25.h>
 #endif
 
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_JOYSTICK)
@@ -844,12 +845,80 @@ static void companion_cli_exec(const char *line, uint32_t sender_timestamp,
 }
 
 #if ZEPHCORE_USB_STACK
+static bool ax25_uart_address(const char *begin, const char *end, ax25_address &address)
+{
+	while (begin != end && *begin != '-') {
+		if (address.callsign_length == AX25_CALLSIGN_SIZE) {
+			return false;
+		}
+		address.callsign[address.callsign_length++] = *begin++;
+	}
+	if (address.callsign_length == 0) {
+		return false;
+	}
+	if (begin == end) {
+		return true;
+	}
+	++begin;
+	if (end - begin < 1 || end - begin > 2) {
+		return false;
+	}
+	while (begin != end) {
+		if (*begin < '0' || *begin > '9') {
+			return false;
+		}
+		address.ssid = 10 * address.ssid + (*begin++ - '0');
+	}
+	return address.ssid <= 15;
+}
+
+static void ax25_uart_command(const char *command, char *reply)
+{
+	if (strcmp(command, "stats") == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "AX25 sent=%u tx_airtime_ms=%u",
+			 (unsigned)companion_mesh.getNumSentAx25(),
+			 (unsigned)companion_mesh.getTotalAirTime());
+		return;
+	}
+	const bool send = strncmp(command, "send ", 5) == 0;
+	const char *source = send ? command + 5 : nullptr;
+	const char *destination = source ? strchr(source, ' ') : nullptr;
+	const char *text = destination ? strchr(destination + 1, ' ') : nullptr;
+	ax25_frame ui = {};
+	if (!text || text[1] == '\0' ||
+	    !ax25_uart_address(source, destination, ui.addresses[1]) ||
+	    !ax25_uart_address(destination + 1, text, ui.addresses[0])) {
+		strcpy(reply, "Usage: ax25 send SOURCE[-SSID] DEST[-SSID] TEXT");
+		return;
+	}
+	ui.addresses[0].address_flag = true; // UI command, C set on destination
+	ui.address_count = 2;
+	ui.control.type = AX25_UI;
+	ui.pid[0] = 0xf0;
+	ui.pid_length = 1;
+	ui.information = reinterpret_cast<const uint8_t *>(text + 1);
+	ui.information_length = strlen(text + 1);
+	uint8_t frame[MAX_PACKET_PAYLOAD];
+	size_t length;
+	if (ax25_encode(&ui, frame, sizeof(frame), &length) != AX25_OK) {
+		strcpy(reply, "Error: invalid AX25 address or information length");
+	} else if (companion_mesh.queueAx25Ui(frame, length)) {
+		strcpy(reply, "OK - AX25 UI queued");
+	} else {
+		strcpy(reply, "Error: AX25 queue full or channel/airtime outside SRD profile");
+	}
+}
+
 /* A USB text-CLI line. The reply is framed like the repeater's serial CLI
  * ("\r\n  -> <reply>\r\n") so web serial consoles render it the same. */
 static void companion_cli_run(const char *line)
 {
 	char reply[COMPANION_CLI_PREFIX_ROOM + CLI_REPLY_SIZE];
-	companion_mesh.handleCommand(line, 0, reply);
+	if (strncmp(line, "ax25 ", 5) == 0) {
+		ax25_uart_command(line + 5, reply);
+	} else {
+		companion_mesh.handleCommand(line, 0, reply);
+	}
 	if (reply[0] != '\0') {
 		zephcore_usb_companion_write_text("\r\n  -> ", 7);
 		zephcore_usb_companion_write_text(reply, strlen(reply));
