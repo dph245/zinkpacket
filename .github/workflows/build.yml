@@ -280,7 +280,9 @@ jobs:
       run: bash build.sh esp32 companions
 
     - name: compile-only roles
-      run: west build -b xiao_esp32c3 zephcore --pristine -- -DEXTRA_CONF_FILE="boards/common/kiss_modem.conf"
+      run: |
+        west build -b xiao_esp32c3 zephcore --pristine -- -DEXTRA_CONF_FILE="boards/common/kiss_modem.conf"
+        west build -b heltec_wifi_lora32_v3/esp32s3/procpu zephcore --sysbuild --pristine -- -DEXTRA_CONF_FILE="boards/esp32/heltec_wifi_lora32_v3/ax25_kiss_tcp.conf"
 
     - name: ccache stats
       if: always()
