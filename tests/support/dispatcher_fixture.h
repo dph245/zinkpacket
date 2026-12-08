@@ -71,6 +71,7 @@ struct Radio : mesh::Radio {
 struct Dispatcher : mesh::Dispatcher {
     uint8_t duty = 0;
     mesh::TxBand tx_band{};
+    const char* digi_call = "";
     uint32_t window = 1000;
     uint32_t ceiling = 0;
     uint32_t getLbtCeilingMs() const override { return ceiling; }
@@ -93,6 +94,7 @@ struct Dispatcher : mesh::Dispatcher {
     }
     uint8_t getDutyCyclePercent() const override { return duty; }
     mesh::TxBand getTxBand() const override { return tx_band; }
+    const char* getAx25DigiCall() const override { return digi_call; }
     uint32_t getDutyCycleWindowMs() const override { return window; }
     mutable std::vector<uint8_t> refusals_seen;  // getLbtRefusals() at each retry pick
     uint32_t getCADFailRetryDelay() const override {

@@ -22,6 +22,7 @@ void copySharedPrefs(NodePrefs& dst, const NodePrefs& src)
 	dst.tx_power_dbm = mine.tx_power_dbm;
 	dst.airtime_factor = mine.airtime_factor;
 	dst.tx_band = mine.tx_band;
+	memcpy(dst.ax25_digi_call, mine.ax25_digi_call, sizeof(dst.ax25_digi_call));
 	dst.rx_delay_base = mine.rx_delay_base;
 	dst.tx_delay_factor = mine.tx_delay_factor;
 	dst.direct_tx_delay_factor = mine.direct_tx_delay_factor;
@@ -68,7 +69,7 @@ static const char* const SIDE_KEYS[] = {
 	"direct.txdelay", "int.thresh", "agc.reset.interval", "cad.auto",
 	"cad.busycap", "cad.ceiling", "cad.offset", "cad.reset", "cad.stats", "probe.interval",
 	"lbt.cadsym", "lbt.stats", "freqerr", "dc.restarts", "extra.sf",
-	"radio.rxgain", "radio.fem.rxgain", "radio.txband", "rxduty", "advert.interval",
+	"radio.rxgain", "radio.fem.rxgain", "radio.txband", "ax25.digi", "rxduty", "advert.interval",
 	"flood.advert.interval", "path.hash.mode",
 };
 
