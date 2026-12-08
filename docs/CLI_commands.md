@@ -402,7 +402,9 @@ existing AX.25 TX size limit applies.
 
 The local link status can show `accepting` or `releasing` while a UA
 response to an incoming SABM or DISC is pending. In WA8DED host mode,
-use `C CALL[-SSID] [VIA DIGI ...]` on channel 1 for the same operation.
+use `C CALL[-SSID] [VIA DIGI ...]` on channels 1–4. The CLI and WA8DED
+use the same four slots. Incoming connections use the first free slot.
+All slots share one local callsign and require distinct active peers.
 The endpoint uses the reverse VIA path for inbound connections. Each
 hop consumes seven bytes of the frame limit.
 
@@ -414,16 +416,18 @@ a UART text console.
 |---|---|
 | `get ax25.uart` | Shows `kiss` or `wa8ded` in builds with `CONFIG_ZEPHCORE_WA8DED`. |
 | `set ax25.uart kiss\|wa8ded` | Selects the Heltec BLE profile's UART protocol at an idle AX.25 boundary. KISS is the default at boot. |
-| `get ax25.link` | Shows transparent KISS mode or the firmware link state, pending TX, completed attempts, remaining T1 in milliseconds and last result. |
-| `set ax25.local CALL[-SSID]` | Gives the firmware AX.25 ownership with this local address. The link must be down and the AX.25 TX queue idle. |
+| `get ax25.link [channel]` | Shows transparent KISS mode or the firmware link state, pending TX, completed attempts, remaining T1 in milliseconds and last result. |
+| `set ax25.local CALL[-SSID]` | Gives the firmware AX.25 ownership with this local address. All links must be down and the AX.25 TX queue idle. |
 | `set ax25.local off` | Restores transparent KISS under the same idle conditions. KISS is also the default at boot. |
-| `ax25 connect CALL[-SSID] [VIA DIGI ...]` | Queues SABM while the firmware link is down. Supply the VIA callsigns in outbound order for a routed link. |
-| `ax25 disconnect` | Queues DISC for the current connected peer. |
-| `ax25 sendhex HEX` | Queues 1–60 data bytes as pairs of hexadecimal digits. One I frame may be outstanding. |
-| `ax25 read` | Consumes up to 60 received bytes as `more=0 data=HEX` or `more=1 data=HEX`. Repeat while `more=1`. Returns `empty` when no frame is waiting. |
-| `get ax25.data` | Shows modulo-8 V(S), V(A) and V(R), pending data, peer busy state and data counters. |
+| `ax25 connect [channel] CALL[-SSID] [VIA DIGI ...]` | Queues SABM in a free slot. Supply the VIA callsigns in outbound order for a routed link. |
+| `ax25 disconnect [channel]` | Queues DISC for that slot’s connected peer. |
+| `ax25 sendhex [channel] HEX` | Queues 1–60 data bytes as pairs of hexadecimal digits. One I frame may be outstanding per slot. |
+| `ax25 read [channel]` | Consumes up to 60 received bytes as `more=0 data=HEX` or `more=1 data=HEX`. Repeat while `more=1`. Returns `empty` when no frame is waiting. |
+| `get ax25.data [channel]` | Shows modulo-8 V(S), V(A) and V(R), pending data, peer busy state and data counters. |
 
-These settings and the link state are volatile. See [Sprint 8](ZINKPACKET_SPRINT_8.md) for ownership and [Sprint 9](ZINKPACKET_SPRINT_9.md) for data transfer.
+The optional channel is 1–4 and defaults to 1. In WA8DED, `Y` reports
+the four supported channels. Link state and the local callsign are volatile.
+See [Sprint 8](ZINKPACKET_SPRINT_8.md) for ownership and [Sprint 9](ZINKPACKET_SPRINT_9.md) for data transfer.
 
 ## Companion Extras (ZInkCore only)
 

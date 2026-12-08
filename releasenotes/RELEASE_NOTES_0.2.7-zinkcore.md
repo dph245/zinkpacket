@@ -6,14 +6,14 @@
   `all` for direct and channel messages. The setting controls the buzzer
   and LED message reminder while the app is disconnected. It also works
   on the displayless SenseCAP T1000-E.
-- ZInkPacket Heltec KISS profiles can establish and release one direct
-  modulo-8 AX.25 link from the local Companion CLI. Transparent KISS is
+- ZInkPacket Heltec KISS profiles can establish and release up to four
+  simultaneous modulo-8 AX.25 links from the local Companion CLI. Transparent KISS is
   the default at boot. [Commands and test results](../docs/ZINKPACKET_SPRINT_8.md)
 - The ZInkPacket AX.25 link can send and receive binary data from the
   local CLI with one outstanding I frame and RR/RNR/REJ flow control.
   [Commands and hardware results](../docs/ZINKPACKET_SPRINT_9.md)
 - The ZInkPacket Heltec BLE profile can switch the USB-UART between
-  transparent KISS and single-channel WA8DED. The Companion is available
+  transparent KISS and four-channel WA8DED. The Companion is available
   over BLE. [WA8DED commands and XPacket setup](../docs/ZINKPACKET_SPRINT_10.md)
 
 - AX.25 waits for on-air UA completion before reporting an incoming

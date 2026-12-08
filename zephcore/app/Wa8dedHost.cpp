@@ -7,7 +7,6 @@
 #include <string.h>
 
 namespace {
-constexpr uint8_t LinkChannel = 1;
 constexpr uint8_t Ok = 0, Text = 1, Error = 2, LinkStatus = 3, ConnectedData = 7;
 
 void formatAddress(char *out, size_t capacity, const ax25_address &address)
@@ -24,18 +23,28 @@ void formatAddress(char *out, size_t capacity, const ax25_address &address)
 
 void Wa8dedHost::reset()
 {
-	oldest = count = used = 0;
-	lastState = link.state();
+	used = 0;
+	for (unsigned slot = 0; slot < AX25_LINK_CONTEXTS; ++slot) {
+		status[slot].oldest = status[slot].count = 0;
+		status[slot].lastState = links[slot].state();
+	}
 	binary = terminalOverflow = false;
 }
 
-void Wa8dedHost::observeLink()
+void Wa8dedHost::observeLinks()
 {
+	for (unsigned slot = 0; slot < AX25_LINK_CONTEXTS; ++slot) observeLink(slot);
+}
+
+void Wa8dedHost::observeLink(unsigned slot)
+{
+	auto &events = status[slot];
+	auto &link = links[slot];
 	using State = Ax25Link::State;
 	using Result = Ax25Link::Result;
 	const auto state = link.state();
-	if (state == lastState) return;
-	lastState = state;
+	if (state == events.lastState) return;
+	events.lastState = state;
 	const char *text = nullptr;
 	if (state == State::Up) text = "CONNECTED to";
 	if (state == State::Down) {
@@ -48,16 +57,16 @@ void Wa8dedHost::observeLink()
 	}
 	if (!text) return;
 	// Keep the newest transitions if the host stops polling.
-	if (count == Depth) {
-		oldest = (oldest + 1) % Depth;
-		--count;
+	if (events.count == Depth) {
+		events.oldest = (events.oldest + 1) % Depth;
+		--events.count;
 	}
-	statuses[(oldest + count++) % Depth] = {text, link.peerAddress()};
+	events.events[(events.oldest + events.count++) % Depth] = {text, link.peerAddress()};
 }
 
 void Wa8dedHost::poll(uint32_t now)
 {
-	observeLink();
+	observeLinks();
 	int budget = stream.available();
 	// There is one UART writer. Reserve room for a complete response before
 	// consuming its request. The ISR can only make additional room.
@@ -108,18 +117,20 @@ void Wa8dedHost::message(uint8_t code, const char *text)
 
 void Wa8dedHost::queryPoll(char selector, uint32_t now)
 {
-	if (input[0] != LinkChannel) {
+	if (input[0] == 0) {
 		message(Ok);
 		return;
 	}
-	if (selector != '0' && count) {
-		const auto &event = statuses[oldest];
+	auto &link = links[input[0] - 1];
+	auto &events = status[input[0] - 1];
+	if (selector != '0' && events.count) {
+		const auto &event = events.events[events.oldest];
 		char peer[12], text[48];
 		formatAddress(peer, sizeof(peer), event.peer);
-		snprintf(text, sizeof(text), "(1) %s %s", event.message, peer);
+		snprintf(text, sizeof(text), "(%u) %s %s", unsigned(input[0]), event.message, peer);
 		message(LinkStatus, text);
-		oldest = (oldest + 1) % Depth;
-		--count;
+		events.oldest = (events.oldest + 1) % Depth;
+		--events.count;
 		return;
 	}
 	if (selector != '1' && link.hasRxData()) {
@@ -127,7 +138,7 @@ void Wa8dedHost::queryPoll(char selector, uint32_t now)
 		size_t length;
 		bool more;
 		if (link.readData(data, sizeof(data), length, more, now) && length) {
-			const uint8_t header[] = {LinkChannel, ConnectedData, uint8_t(length - 1)};
+			const uint8_t header[] = {input[0], ConnectedData, uint8_t(length - 1)};
 			stream.write(header, sizeof(header));
 			stream.write(data, length);
 			return;
@@ -142,6 +153,7 @@ void Wa8dedHost::queryStatus()
 		message(Text, "0 0");
 		return;
 	}
+	const auto &link = links[input[0] - 1];
 	using State = Ax25Link::State;
 	const bool sent = link.txSequence() != link.txAcknowledged();
 	const bool queued = link.dataPending() && !sent;
@@ -160,7 +172,7 @@ void Wa8dedHost::queryStatus()
 	}
 	char text[40];
 	snprintf(text, sizeof(text), "%u %u %u %u %u %u",
-		 (unsigned)count, (unsigned)link.hasRxData(), (unsigned)queued, (unsigned)sent,
+		 (unsigned)status[input[0] - 1].count, (unsigned)link.hasRxData(), (unsigned)queued, (unsigned)sent,
 		 link.state() == State::Up ? link.dataRetries() : link.attempts(), state);
 	message(Text, text);
 }
@@ -168,14 +180,15 @@ void Wa8dedHost::queryStatus()
 void Wa8dedHost::handlePacket(uint32_t now)
 {
 	const uint8_t channel = input[0];
-	if (channel > LinkChannel) {
+	if (channel > AX25_LINK_CONTEXTS) {
 		message(Error, "INVALID CHANNEL");
 		return;
 	}
+	auto &link = links[channel ? channel - 1 : 0];
 	const size_t length = size_t(input[2]) + 1;
 	using State = Ax25Link::State;
 	if (input[1] == 0) {
-		if (channel != LinkChannel || link.state() != State::Up) message(Error, "LINK NOT CONNECTED");
+		if (channel == 0 || link.state() != State::Up) message(Error, "LINK NOT CONNECTED");
 		else if (length > link.maxTxInfo()) message(Error, "FRAME TOO LONG");
 		else if (!link.sendData(input + 3, length)) message(Error, "TNC BUSY - LINE IGNORED");
 		else message(Ok);
@@ -227,9 +240,9 @@ void Wa8dedHost::handlePacket(uint32_t now)
 		if (!*arg) {
 			char peer[12];
 			formatAddress(peer, sizeof(peer), link.peerAddress());
-			message(Text, channel == LinkChannel && link.state() == State::Up ? peer : "CHANNEL NOT CONNECTED");
+			message(Text, channel != 0 && link.state() == State::Up ? peer : "CHANNEL NOT CONNECTED");
 		} else {
-			if (channel == LinkChannel && link.connect(arg)) {
+			if (channel != 0 && links.connect(channel - 1, arg)) {
 				message(Ok);
 			} else {
 				message(Error, "CANNOT CONNECT");
@@ -238,7 +251,7 @@ void Wa8dedHost::handlePacket(uint32_t now)
 		return;
 	}
 	case 'D':
-		if (!*arg && channel == LinkChannel) {
+		if (!*arg && channel != 0) {
 			if (link.state() == State::Down || link.disconnect()) message(Ok);
 			else message(Error, "CANNOT DISCONNECT");
 			return;
@@ -246,7 +259,18 @@ void Wa8dedHost::handlePacket(uint32_t now)
 		break;
 	case '@':
 		if (strcmp(arg, "B") == 0) {
-			message(Text, link.state() == State::Up && !link.canSendData() ? "0" : "255");
+			bool room = link.state() != State::Up || link.canSendData();
+			if (channel == 0) {
+				bool active = false;
+				room = false;
+				for (unsigned slot = 0; slot < AX25_LINK_CONTEXTS; ++slot) {
+					const auto &candidate = links[slot];
+					active |= candidate.state() == State::Up;
+					room |= candidate.canSendData();
+				}
+				room |= !active;
+			}
+			message(Text, room ? "255" : "0");
 			return;
 		}
 		break;
@@ -257,8 +281,10 @@ void Wa8dedHost::handlePacket(uint32_t now)
 		}
 		break;
 	case 'Y':
-		if (!*arg) message(Text, "1");
-		else if (strcmp(arg, "1") == 0) message(Ok);
+		if (!*arg) {
+			char limit[2] = {char('0' + AX25_LINK_CONTEXTS), 0};
+			message(Text, limit);
+		} else if (*arg >= '1' && *arg <= '0' + AX25_LINK_CONTEXTS && !arg[1]) message(Ok);
 		else message(Error, "INVALID PARAMETER");
 		return;
 	case 'M':

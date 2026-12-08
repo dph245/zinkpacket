@@ -6,11 +6,11 @@
 
 class Wa8dedHost {
 public:
-	Wa8dedHost(Stream &stream, Ax25Link &link, bool (*setAddress)(const ax25_address &))
-		: stream(stream), link(link), setAddress(setAddress) {}
+	Wa8dedHost(Stream &stream, Ax25Links &links, bool (*setAddress)(const ax25_address &))
+		: stream(stream), links(links), setAddress(setAddress) {}
 
 	void reset();
-	void observeLink();
+	void observeLinks();
 	void poll(uint32_t now);
 
 private:
@@ -27,12 +27,16 @@ private:
 	void message(uint8_t code, const char *text = nullptr);
 
 	Stream &stream;
-	Ax25Link &link;
+	Ax25Links &links;
 	bool (*setAddress)(const ax25_address &);
 	static constexpr size_t Depth = 4;
-	Status statuses[Depth]{};
-	size_t oldest = 0, count = 0;
-	Ax25Link::State lastState = Ax25Link::State::Down;
+	struct ChannelStatus {
+		Status events[Depth]{};
+		uint8_t oldest = 0, count = 0;
+		Ax25Link::State lastState = Ax25Link::State::Down;
+	};
+	void observeLink(unsigned slot);
+	ChannelStatus status[AX25_LINK_CONTEXTS];
 
 	// Channel, type, count, 256 payload bytes and a string terminator.
 	uint8_t input[260];

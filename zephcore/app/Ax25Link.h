@@ -12,8 +12,10 @@ public:
 	static constexpr unsigned N2 = 2;
 	static constexpr size_t MaxInfo = AX25_MAX_FRAME_SIZE - AX25_MIN_FRAME_SIZE - 1;
 
-	// Tracked frames receive one terminal transmit result. A response can also have a TX deadline.
-	Ax25Link(bool (*send)(const ax25_frame &, bool, uint32_t), bool (*cancel)(bool queuedOnly)) : send(send), cancel(cancel) {}
+	// Tracked frames receive one terminal transmit result for their slot.
+	using Send = bool (*)(uint8_t, const ax25_frame &, bool, uint32_t);
+	using Cancel = bool (*)(uint8_t, bool);
+	Ax25Link(Send send, Cancel cancel, uint8_t slot = 0) : send(send), cancel(cancel), slot(slot) {}
 
 	bool configure(const ax25_address &address);
 	bool connect(const ax25_address &address);
@@ -55,6 +57,7 @@ public:
 	const ax25_address &peerAddress() const { return route.destination; }
 
 private:
+	friend class Ax25Links;
 	enum class Tx { None, Control, Data, Poll, Answer };
 	struct Route {
 		ax25_address destination{};
@@ -62,6 +65,8 @@ private:
 		uint8_t count = 0;
 	};
 	static Route returnRoute(const ax25_frame &frame);
+	static bool parseRoute(const char *text, Route &outgoing);
+	bool accepts(const ax25_frame &frame) const;
 	bool matchesRoute(const ax25_frame &frame) const;
 	bool connect(const Route &outgoing);
 	bool emit(const Route &to, ax25_frame_type type, bool command, bool pf, uint32_t lifetime = 0);
@@ -78,8 +83,9 @@ private:
 	void cancelQueued();
 	void finish(State state, Result result);
 
-	bool (*send)(const ax25_frame &, bool, uint32_t);
-	bool (*cancel)(bool queuedOnly);
+	Send send;
+	Cancel cancel;
+	uint8_t slot;
 	ax25_address local{};
 	Route route;
 	State current = State::Down;
@@ -101,4 +107,24 @@ private:
 	uint8_t txData[MaxInfo], rxData[MaxInfo];
 	uint8_t txLength = 0, rxLength = 0, rxOffset = 0;
 	bool rxAvailable = false;
+};
+
+// The mesh thread owns the bank and all four independent links.
+class Ax25Links {
+public:
+	Ax25Links(Ax25Link::Send send, Ax25Link::Cancel cancel)
+		: links{{send, cancel, 0}, {send, cancel, 1}, {send, cancel, 2}, {send, cancel, 3}} {}
+
+	Ax25Link &operator[](unsigned slot) { return links[slot]; }
+	const ax25_address &localAddress() const { return links[0].localAddress(); }
+	bool enabled() const { return links[0].enabled(); }
+	bool idle() const;
+	bool configure(const ax25_address &address);
+	bool connect(unsigned slot, const char *text);
+	void receive(const ax25_frame &frame, uint32_t now);
+	void expire(uint32_t now);
+	uint32_t nextWake(uint32_t now) const;
+
+private:
+	Ax25Link links[AX25_LINK_CONTEXTS];
 };

@@ -1,0 +1,32 @@
+# ADR 0022 · Four AX.25 link contexts
+
+## Context
+
+The firmware endpoint handles multiple peers on the same LoRa radio.
+Each peer can have a different acknowledgement, receive buffer or
+disconnect in progress while the radio sends a different link's frame.
+
+## Decision
+
+Keep four static instances of the existing modulo-8 state machine on the
+mesh thread. They share the firmware station callsign. A live link owns
+its remote callsign and SSID. It still validates its own VIA route. A new
+incoming SABM uses the first free slot. A station at capacity replies with
+DM without allocating another link context.
+
+Each slot holds one I frame per direction, its own sequence numbers,
+flow control and T1/T2 state. The Dispatcher tracks a packet and a
+completion callback per slot. CAD, the transmit pool and airtime
+accounting remain shared. The mesh event timer is armed to the earliest
+deadline across the slots, and each state machine handles its own expiry.
+
+WA8DED channels 1–4 and the optional CLI channel number identify the
+same slots. WA8DED link notifications use one bounded status queue per
+channel. Transparent KISS owns AX.25 by default at boot. An ownership change
+requires all link slots down and an idle AX.25 transmit path.
+
+## Consequences
+
+The endpoint needs no heap for its data path. A busy peer can occupy its
+own buffer while another link continues. Transparent digipeating uses
+the existing Dispatcher path and consumes no link context.

@@ -71,7 +71,7 @@ bool Ax25Link::emit(const Route &to, ax25_frame_type type, bool command, bool pf
 		frame.information = txData;
 		frame.information_length = txLength;
 	}
-	return send(frame, command || lifetime != 0, lifetime);
+	return send(slot, frame, command || lifetime != 0, lifetime);
 }
 
 bool Ax25Link::connect(const ax25_address &address)
@@ -84,6 +84,11 @@ bool Ax25Link::connect(const ax25_address &address)
 bool Ax25Link::connect(const char *text)
 {
 	Route outgoing;
+	return parseRoute(text, outgoing) && connect(outgoing);
+}
+
+bool Ax25Link::parseRoute(const char *text, Route &outgoing)
+{
 	constexpr char separators[] = " ,";
 	const char *end = text + strcspn(text, separators);
 	if (!parse_ax25_address(text, end, outgoing.destination)) return false;
@@ -101,7 +106,7 @@ bool Ax25Link::connect(const char *text)
 		++outgoing.count;
 		text = end + strspn(end, separators);
 	}
-	return connect(outgoing);
+	return true;
 }
 
 bool Ax25Link::connect(const Route &outgoing)
@@ -133,7 +138,7 @@ bool Ax25Link::disconnect()
 
 void Ax25Link::cancelQueued()
 {
-	if (waitingForTx()) cancel(false);
+	if (waitingForTx()) cancel(slot, false);
 	queued = Tx::None;
 }
 
@@ -311,17 +316,23 @@ bool Ax25Link::matchesRoute(const ax25_frame &frame) const
 	return true;
 }
 
-void Ax25Link::receive(const ax25_frame &frame, uint32_t now)
+bool Ax25Link::accepts(const ax25_frame &frame) const
 {
-	const auto &source = frame.addresses[1];
-	const auto &destination = frame.addresses[0];
 	if (!enabled() || frame.address_count < 2 || frame.address_count > AX25_MAX_ADDRESSES ||
-	    !sameAddress(destination, local) ||
-	    sameAddress(source, local) || destination.address_flag == source.address_flag) return;
+	    !sameAddress(frame.addresses[0], local) || sameAddress(frame.addresses[1], local) ||
+	    frame.addresses[0].address_flag == frame.addresses[1].address_flag) return false;
 	// Only the fully digipeated copy may enter the endpoint state machine.
 	for (unsigned i = 2; i < frame.address_count; ++i) {
-		if (!frame.addresses[i].address_flag) return;
+		if (!frame.addresses[i].address_flag) return false;
 	}
+	return true;
+}
+
+void Ax25Link::receive(const ax25_frame &frame, uint32_t now)
+{
+	if (!accepts(frame)) return;
+	const auto &source = frame.addresses[1];
+	const auto &destination = frame.addresses[0];
 	const auto type = frame.control.type;
 	const bool pf = frame.control.poll_final;
 	const bool samePeer = current != State::Down && sameAddress(source, route.destination);
@@ -398,7 +409,7 @@ void Ax25Link::tryAnswer(uint32_t now)
 {
 	const uint32_t lifetime = timeLeft(now, answerStarted, T1Ms);
 	if (!lifetime) {
-		if (waitingForTx() && !cancel(true)) {
+		if (waitingForTx() && !cancel(slot, true)) {
 			waitingForAnswerDone = true;
 			return;
 		}
@@ -479,4 +490,74 @@ void Ax25Link::expire(uint32_t now)
 	} else {
 		finish(State::Down, Result::TxFailed);
 	}
+}
+
+bool Ax25Links::idle() const
+{
+	for (const auto &link : links) {
+		if (link.state() != Ax25Link::State::Down) return false;
+	}
+	return true;
+}
+
+bool Ax25Links::configure(const ax25_address &address)
+{
+	if (!idle() || !links[0].configure(address)) return false;
+	for (unsigned i = 1; i < AX25_LINK_CONTEXTS; ++i) links[i].configure(address);
+	return true;
+}
+
+bool Ax25Links::connect(unsigned slot, const char *text)
+{
+	Ax25Link::Route outgoing;
+	if (slot >= AX25_LINK_CONTEXTS || !Ax25Link::parseRoute(text, outgoing)) return false;
+	for (const auto &link : links) {
+		if (link.state() != Ax25Link::State::Down &&
+		    sameAddress(link.peerAddress(), outgoing.destination)) return false;
+	}
+	return links[slot].connect(outgoing);
+}
+
+void Ax25Links::receive(const ax25_frame &frame, uint32_t now)
+{
+	if (!links[0].accepts(frame)) return;
+	const auto &source = frame.addresses[1];
+	Ax25Link *available = nullptr;
+	for (auto &link : links) {
+		if (link.state() == Ax25Link::State::Down) {
+			if (!available) available = &link;
+		} else if (sameAddress(link.peerAddress(), source)) {
+			link.receive(frame, now);
+			return;
+		}
+	}
+	const bool command = frame.addresses[0].address_flag;
+	if (command && frame.control.type == AX25_SABM && available) {
+		available->receive(frame, now);
+	} else if (command && (frame.control.poll_final || frame.control.type == AX25_SABM ||
+			       frame.control.type == AX25_DISC)) {
+		links[0].emit(Ax25Link::returnRoute(frame), AX25_DM, false, frame.control.poll_final);
+	} else if (!command && frame.control.type == AX25_UA) {
+		for (auto &link : links) {
+			if (link.setupTimedOut && link.matchesRoute(frame)) {
+				link.receive(frame, now);
+				return;
+			}
+		}
+	}
+}
+
+void Ax25Links::expire(uint32_t now)
+{
+	for (auto &link : links) link.expire(now);
+}
+
+uint32_t Ax25Links::nextWake(uint32_t now) const
+{
+	uint32_t soonest = Ax25Link::NoWake;
+	for (const auto &link : links) {
+		const auto delay = link.nextWake(now);
+		if (delay < soonest) soonest = delay;
+	}
+	return soonest;
 }

@@ -17,6 +17,7 @@ enum {
     AX25_MAX_ADDRESSES = 2 + AX25_MAX_VIA,
     AX25_MIN_FRAME_SIZE = 17,
     AX25_MAX_FRAME_SIZE = 255,
+    AX25_LINK_CONTEXTS = 4,
 };
 
 typedef enum {

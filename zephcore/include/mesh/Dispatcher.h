@@ -253,15 +253,20 @@ class Dispatcher {
   wake_callback_t _wake_cb;
   void* _wake_user_data;
   void (*ax25_rx_callback)(const uint8_t*, size_t) = nullptr;
-  // ZEPHCORE: on-device AX.25 link ownership and its one outstanding command.
+  // ZEPHCORE: one transmit verdict per on-device AX.25 link.
   void (*ax25_link_rx)(const ax25_frame&) = nullptr;
-  Packet* ax25_link_tx = nullptr;
-  void (*ax25_link_done)(bool, uint32_t) = nullptr;
-  uint32_t ax25_link_enqueued = 0, ax25_link_lifetime = 0;  // ZEPHCORE
-  bool queueAx25Frame(const uint8_t* frame, size_t length, void (*done)(bool, uint32_t), uint32_t lifetime = 0);
+  using Ax25TxDone = void (*)(bool, uint32_t);
+  struct Ax25LinkTx {
+    Packet* packet;
+    Ax25TxDone done;
+    uint32_t enqueued, lifetime;
+  };
+  Ax25LinkTx ax25_link_tx[AX25_LINK_CONTEXTS]{};
+  Ax25LinkTx* findAx25LinkTx(Packet* packet);
+  bool queueAx25Frame(const uint8_t* frame, size_t length, void (*done)(bool, uint32_t), uint32_t lifetime = 0, uint8_t slot = 0);
   // ZEPHCORE: submit an already decoded frame, optionally marking a VIA address.
   bool queueValidAx25Frame(const uint8_t* frame, size_t length, void (*done)(bool, uint32_t),
-                           uint32_t lifetime, unsigned via = 0);
+                           uint32_t lifetime, unsigned via = 0, uint8_t slot = 0);
   void digipeatAx25(const uint8_t* raw, size_t length, const ax25_frame& frame);
   void finishAx25LinkTx(Packet* packet, bool sent);
 
@@ -353,8 +358,8 @@ public:
   // ZEPHCORE: change AX.25 owner only when no AX.25 transmit is queued or in flight.
   bool ax25TxIdle() const;
   void setAx25LinkRx(void (*callback)(const ax25_frame&)) { ax25_link_rx = callback; }
-  bool queueAx25Link(const uint8_t* frame, size_t length, void (*done)(bool, uint32_t) = nullptr, uint32_t lifetime = 0);
-  bool cancelAx25LinkTx(bool queuedOnly = false);
+  bool queueAx25Link(const uint8_t* frame, size_t length, void (*done)(bool, uint32_t) = nullptr, uint32_t lifetime = 0, uint8_t slot = 0);
+  bool cancelAx25LinkTx(bool queuedOnly = false, uint8_t slot = 0);
 
   uint32_t getTotalAirTime() const { return total_air_time; }
   uint32_t getReceiveAirTime() const {return rx_air_time; }

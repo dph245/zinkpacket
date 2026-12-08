@@ -26,22 +26,23 @@ public:
 	}
 };
 
-Ax25Link *activeLink;
+Ax25Links *activeLinks;
 std::vector<uint8_t> radio;
 const ax25_address local{{'L','O','C'}, 3, 1, false};
 const ax25_address peer{{'P','E','E','R'}, 4, 2, false};
 
 struct Fixture {
 	TestStream stream;
-	Ax25Link link{[](const ax25_frame &frame, bool, uint32_t) {
+	Ax25Links links{[](uint8_t, const ax25_frame &frame, bool, uint32_t) {
 		uint8_t bytes[255];
 		size_t length;
 		CHECK(ax25_encode(&frame, bytes, sizeof(bytes), &length) == AX25_OK);
 		radio.assign(bytes, bytes + length);
 		return true;
-	}, [](bool) { return true; }};
-	Wa8dedHost host{stream, link, [](const ax25_address &address) { return activeLink->configure(address); }};
-	Fixture() { activeLink = &link; radio.clear(); }
+	}, [](uint8_t, bool) { return true; }};
+	Ax25Link &link = links[0];
+	Wa8dedHost host{stream, links, [](const ax25_address &address) { return activeLinks->configure(address); }};
+	Fixture() { activeLinks = &links; radio.clear(); }
 	void feed(std::initializer_list<uint8_t> bytes) {
 		stream.in.insert(stream.in.end(), bytes);
 		host.poll(100);
@@ -84,8 +85,8 @@ struct Fixture {
 			frame.information = info;
 			frame.information_length = length;
 		}
-		link.receive(frame, 100);
-		host.observeLink();
+		links.receive(frame, 100);
+		host.observeLinks();
 	}
 };
 }
@@ -146,7 +147,7 @@ TEST(wa8ded_link, "UNIT-WA8DED-002", "Host control uses the existing link and st
 TEST(wa8ded_data, "UNIT-WA8DED-003", "Binary data remain opaque and one write requires capacity for its whole reply") {
 	Fixture f;
 	f.enter();
-	CHECK(f.link.configure(local));
+	CHECK(f.links.configure(local));
 	f.incoming(AX25_SABM, true);
 	f.link.txComplete(true, 101);
 	const uint8_t data[] = {0, 0x1b, 0xc0, 0xff};
@@ -173,7 +174,7 @@ TEST(wa8ded_data, "UNIT-WA8DED-003", "Binary data remain opaque and one write re
 TEST(wa8ded_counts, "UNIT-WA8DED-004", "The full WA8DED count is consumed before rejecting overlength data") {
 	Fixture f;
 	f.enter();
-	CHECK(f.link.configure(local));
+	CHECK(f.links.configure(local));
 	f.incoming(AX25_SABM, true);
 	f.link.txComplete(true, 101);
 	f.feed({1, 0, 255});
@@ -188,7 +189,7 @@ TEST(wa8ded_counts, "UNIT-WA8DED-004", "The full WA8DED count is consumed before
 TEST(wa8ded_session_mailbox, "UNIT-WA8DED-005", "Unread data cannot cross a disconnect and a new peer on channel 1") {
 	Fixture f;
 	f.enter();
-	CHECK(f.link.configure(local));
+	CHECK(f.links.configure(local));
 	f.incoming(AX25_SABM, true);
 	f.link.txComplete(true, 101);
 	f.cmd(1, "G");
@@ -197,7 +198,7 @@ TEST(wa8ded_session_mailbox, "UNIT-WA8DED-005", "Unread data cannot cross a disc
 	f.incoming(AX25_I, true, oldData, sizeof(oldData));
 	f.incoming(AX25_DISC, true);
 	f.link.txComplete(true, 102);
-	f.host.observeLink();
+	f.host.observeLinks();
 	const ax25_address next{{'N','E','X','T'}, 4, 3, false};
 	f.incoming(AX25_SABM, true, nullptr, 0, 0, next);
 	f.link.txComplete(true, 103);
@@ -216,7 +217,7 @@ TEST(wa8ded_session_mailbox, "UNIT-WA8DED-005", "Unread data cannot cross a disc
 TEST(wa8ded_local_busy, "UNIT-WA8DED-006", "Status L reports local busy until the host drains the data") {
 	Fixture f;
 	f.enter();
-	CHECK(f.link.configure(local));
+	CHECK(f.links.configure(local));
 	f.incoming(AX25_SABM, true);
 	f.link.txComplete(true, 101);
 	const uint8_t data[] = {'A'};
@@ -234,7 +235,7 @@ TEST(wa8ded_local_busy, "UNIT-WA8DED-006", "Status L reports local busy until th
 TEST(wa8ded_rej_local_busy, "UNIT-WA8DED-007", "Status L reports 13 when local busy overlaps an open REJ") {
 	Fixture f;
 	f.enter();
-	CHECK(f.link.configure(local));
+	CHECK(f.links.configure(local));
 	f.incoming(AX25_SABM, true);
 	f.link.txComplete(true, 101);
 	const uint8_t payload[] = {'A'};
@@ -254,7 +255,7 @@ TEST(wa8ded_rej_local_busy, "UNIT-WA8DED-007", "Status L reports 13 when local b
 TEST(wa8ded_connect_via, "UNIT-WA8DED-008", "Host C accepts an explicit VIA address and emits a routed SABM") {
 	Fixture f;
 	f.enter();
-	CHECK(f.link.configure(local));
+	CHECK(f.links.configure(local));
 	f.cmd(1, "C PEER-2 VIA");
 	f.reply(1, 2, "CANNOT CONNECT");
 	f.cmd(1, "C PEER-2 VIA DIGI-7");
@@ -263,4 +264,46 @@ TEST(wa8ded_connect_via, "UNIT-WA8DED-008", "Host C accepts an explicit VIA addr
 	CHECK(ax25_decode(radio.data(), radio.size(), &frame) == AX25_OK);
 	CHECK(frame.control.type == AX25_SABM && frame.control.poll_final);
 	CHECK(frame.address_count == 3 && frame.addresses[2].ssid == 7 && !frame.addresses[2].address_flag);
+}
+
+TEST(wa8ded_independent_channels, "UNIT-WA8DED-009", "Status and connected data use the selected WA8DED channel") {
+	Fixture f;
+	f.enter();
+	CHECK(f.links.configure(local));
+	f.cmd(0, "Y");
+	f.reply(0, 1, "4");
+	f.cmd(1, "C PEER-2");
+	f.reply({1, 0});
+	f.cmd(2, "C NEXT-3");
+	f.reply({2, 0});
+	f.links[0].txComplete(true, 100);
+	f.links[1].txComplete(true, 100);
+	const ax25_address next{{'N','E','X','T'}, 4, 3, false};
+	f.incoming(AX25_UA, false);
+	f.incoming(AX25_UA, false, nullptr, 0, 0, next);
+	f.cmd(2, "G1");
+	f.reply(2, 3, "(2) CONNECTED to NEXT-3");
+	f.cmd(1, "G1");
+	f.reply(1, 3, "(1) CONNECTED to PEER-2");
+	const uint8_t one[] = {'a'}, two[] = {'b'};
+	f.incoming(AX25_I, true, one, sizeof(one));
+	f.incoming(AX25_I, true, two, sizeof(two), 0, next);
+	f.cmd(2, "G0");
+	f.reply({2, 7, 0, 'b'});
+	f.cmd(1, "G0");
+	f.reply({1, 7, 0, 'a'});
+	f.feed({1, 0, 0, 'X'});
+	f.reply({1, 0});
+	f.cmd(1, "@B");
+	f.reply(1, 1, "0");
+	f.cmd(0, "@B");
+	f.reply(0, 1, "255");
+	f.cmd(1, "D");
+	f.reply({1, 0});
+	f.links[0].txComplete(true, 100);
+	f.incoming(AX25_UA, false);
+	f.cmd(1, "G1");
+	f.reply(1, 3, "(1) DISCONNECTED fm PEER-2");
+	f.cmd(2, "L");
+	f.reply(2, 1, "0 0 0 0 0 4");
 }
