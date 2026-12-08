@@ -209,6 +209,7 @@ protected:
   RepeaterDataStore* getStore() const { return _store; }
 
   // ZEPHCORE: our Dispatcher asks for a duty-cycle percentage.
+  mesh::TxBand getTxBand() const override { return _prefs.tx_band; }
   uint8_t getDutyCyclePercent() const override {
     // Arduino formula: duty% = 100 / (af + 1). af=0 -> 100%, af=9 -> 10%.
     return zcDutyCyclePercent(_prefs.airtime_factor);

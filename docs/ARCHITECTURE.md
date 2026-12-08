@@ -260,8 +260,11 @@ and the Heltec verification.
 
 For TX the same Dispatcher queues MeshCore packets and encoded AX.25 UI
 frames. AX.25 is passed to the existing LoRa send call with its own FCS.
-Both protocols share the TX lifecycle, estimated airtime accounting and
-Companion pacing in the supported SRD band. See [Sprint 3](ZINKPACKET_SPRINT_3.md).
+Both protocols share the TX lifecycle, CAD and estimated airtime accounting.
+An optional local `radio.txband` setting applies to both protocols before TX.
+The Dispatcher checks the occupied channel using the active LoRa center frequency
+and modem bandwidth, including a temporary preset. The setting caps the shared
+airtime budget and spaces transmissions. See [ADR 0019](adr/0019-shared-regional-tx-band.md).
 
 The [AX.25 KISS build](ZINKPACKET_SPRINT_4.md) connects a dedicated UART
 to the same Dispatcher. It accepts KISS port 0 Data and sends accepted

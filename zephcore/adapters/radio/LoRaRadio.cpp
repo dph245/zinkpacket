@@ -373,7 +373,13 @@ uint32_t LoRaRadio::getActiveFrequencyHz() const
 {
 	float freq_mhz = _has_radio_override ? _override_freq : _prefs->freq;
 
-	return (uint32_t)(freq_mhz * 1000000.0f + 0.5f);
+	return (uint32_t)(freq_mhz * 1000000.0f);
+}
+
+uint32_t LoRaRadio::getActiveBandwidthHz() const
+{
+	const float bw_khz = _has_radio_override ? _override_bw : _prefs->bw;
+	return bandwidth_to_hz(bw_khz_to_enum((uint16_t)bw_khz));
 }
 
 uint16_t LoRaRadio::getActiveBandwidthKHzX10() const

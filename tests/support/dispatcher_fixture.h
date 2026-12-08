@@ -16,6 +16,7 @@ struct Radio : mesh::Radio {
     bool accept = true, completion = false, block_final_gate = false;
     unsigned receiving_queries = 0, attempts = 0, finished = 0, recoveries = 0;
     unsigned completion_queries = 0, relaxations = 0, cad_ticks = 0, radio_ticks = 0;
+    uint32_t frequency = 915000000, bandwidth = 125000;
     uint32_t airtime = 100, maintenance = mesh::MAINTENANCE_IDLE;
     int8_t cad_offset = 0;
     uint32_t rx_end_seq = 0;  // stays 0 unless a test ends a reception
@@ -29,6 +30,8 @@ struct Radio : mesh::Radio {
         std::copy(raw.begin(), raw.end(), bytes); return int(raw.size());
     }
     uint32_t getEstAirtimeFor(int) override { return airtime; }
+    uint32_t getActiveFrequencyHz() const override { return frequency; }
+    uint32_t getActiveBandwidthHz() const override { return bandwidth; }
     float packetScore(float, int) override { return 0.5f; }
     bool startSendRaw(const uint8_t *bytes, int len) override {
         ++attempts;
@@ -67,7 +70,7 @@ struct Radio : mesh::Radio {
 };
 struct Dispatcher : mesh::Dispatcher {
     uint8_t duty = 0;
-    bool srd_band = false;
+    mesh::TxBand tx_band{};
     uint32_t window = 1000;
     uint32_t ceiling = 0;
     uint32_t getLbtCeilingMs() const override { return ceiling; }
@@ -89,7 +92,7 @@ struct Dispatcher : mesh::Dispatcher {
         return action;
     }
     uint8_t getDutyCyclePercent() const override { return duty; }
-    bool isSrdTxBand() const override { return srd_band; }
+    mesh::TxBand getTxBand() const override { return tx_band; }
     uint32_t getDutyCycleWindowMs() const override { return window; }
     mutable std::vector<uint8_t> refusals_seen;  // getLbtRefusals() at each retry pick
     uint32_t getCADFailRetryDelay() const override {

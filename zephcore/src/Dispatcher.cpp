@@ -18,11 +18,6 @@ LOG_MODULE_REGISTER(zephcore_dispatcher, CONFIG_ZEPHCORE_LORA_LOG_LEVEL);
 
 namespace mesh {
 
-// ZEPHCORE: pace a supported SRD channel to 9%. In a rolling hour, the
-// unpaced tail can add at most one frame, limited to the remaining 1%.
-static constexpr uint32_t SRD_PACING_PERCENT = 9;
-static constexpr uint32_t SRD_MAX_FRAME_MS = 36000;
-
 #define MIN_TX_BUDGET_AIRTIME_DIV  2      // require at least 1/N of estimated airtime as budget before TX
 
 // ZEPHCORE: no MAX_RX_DELAY_MILLIS (no score-based RX delay: the adaptive
@@ -86,42 +81,50 @@ uint8_t Dispatcher::getDutyCyclePercent() const {
   return 10;   // EU 868 default
 }
 
+// ZEPHCORE: the regional cap can only tighten the existing airtime setting.
+uint16_t Dispatcher::effectiveDutyPermille() const {
+  const uint16_t normal = getDutyCyclePercent() * 10U;
+  const auto band = getTxBand();
+  return band.valid() && (normal == 0 || band.duty_permille < normal) ? band.duty_permille : normal;
+}
+
 uint32_t Dispatcher::getMaxTxBudgetMs() const {
-  uint8_t duty_pct = getDutyCyclePercent();
-  if (duty_pct == 0 || duty_cycle_window_ms == 0) {
-    return 0;
-  }
-  return (duty_cycle_window_ms * (uint32_t)duty_pct) / 100U;
+  return uint64_t(duty_cycle_window_ms) * effectiveDutyPermille() / 1000U;
 }
 
 void Dispatcher::updateTxBudget() {
-  uint8_t duty_pct = getDutyCyclePercent();
-  if (duty_pct == 0 || duty_cycle_window_ms == 0) {
-    return;
-  }
+  const uint16_t duty = effectiveDutyPermille();
+  if (duty == 0 || duty_cycle_window_ms == 0) return;
 
-  uint32_t now = (uint32_t)_ms->getMillis();
-  uint32_t elapsed = now - last_budget_update;
-  if (elapsed == 0) {
-    return;
-  }
-
+  const uint32_t now = (uint32_t)_ms->getMillis();
+  const uint32_t elapsed = now - last_budget_update;
   last_budget_update = now;
-  uint32_t max_budget = getMaxTxBudgetMs();
-  if (elapsed >= duty_cycle_window_ms) {  // a whole window refills everything
-    tx_budget_ms = max_budget;
-    tx_budget_frac = 0;
-    return;
-  }
+  const uint32_t max_budget = getMaxTxBudgetMs();
 
-  // Hundredths of a ms: the division's remainder carries to the next call.
-  uint64_t credit = (uint64_t)elapsed * duty_pct + tx_budget_frac;
-  tx_budget_ms += (uint32_t)(credit / 100U);
-  tx_budget_frac = (uint8_t)(credit % 100U);
-  if (tx_budget_ms >= max_budget) {
+  // Thousandths of a ms: the division's remainder carries to the next call.
+  const uint64_t credit = (uint64_t)elapsed * duty + tx_budget_frac;
+  const uint64_t budget = tx_budget_ms + credit / 1000U;
+  if (budget >= max_budget) {
     tx_budget_ms = max_budget;
     tx_budget_frac = 0;
+  } else {
+    tx_budget_ms = (uint32_t)budget;
+    tx_budget_frac = (uint16_t)(credit % 1000U);
   }
+}
+
+// ZEPHCORE: use the same occupied-channel and airtime checks for each protocol.
+bool Dispatcher::txFrameAllowed(uint32_t airtime) const {
+  const auto band = getTxBand();
+  return airtime && (!band.enabled() ||
+      (band.contains(_radio->getActiveFrequencyHz(), _radio->getActiveBandwidthHz()) &&
+       airtime < getMaxTxBudgetMs()));
+}
+
+void Dispatcher::waitForTxBudget(uint32_t needed_ms) {
+  const uint32_t duty = effectiveDutyPermille();
+  const uint64_t delay = (uint64_t(needed_ms) * 1000U + duty - 1U) / duty;
+  notifyTxQueued(delay < INT32_MAX ? uint32_t(delay) + 1U : INT32_MAX);
 }
 
 // ZEPHCORE: no calcRxDelay() (see top of file).
@@ -185,7 +188,7 @@ void Dispatcher::loop() {
       _radio->onSendFinished();
       // ZEPHCORE: a start accepted for this band may have gone on air even
       // when TX_DONE was lost. Keep the reservation and the pacing interval.
-      if (outbound_in_srd_band) accountTx();
+      if (outbound_duty_permille) accountTx();
       if (!outbound->_zc_ax25_tx) {
         logTxFail(outbound, 2 + outbound->getPathByteLen() + outbound->payload_len);
       } else {
@@ -210,13 +213,12 @@ void Dispatcher::accountTx() {
   total_air_time += outbound_airtime;
   updateTxBudget();
   tx_budget_ms -= outbound_airtime < tx_budget_ms ? outbound_airtime : tx_budget_ms;
-  if (outbound_in_srd_band) {
+  if (outbound_duty_permille && outbound_duty_permille < 1000) {
     // The existing modem estimate truncates fractional milliseconds.
-    const uint32_t rounded_airtime = outbound_airtime + 1;
-    const uint32_t silent_ms = (rounded_airtime * (100 - SRD_PACING_PERCENT)
-                                + SRD_PACING_PERCENT - 1) / SRD_PACING_PERCENT;
-    srd_tx_resume = futureMillis(silent_ms);
-    srd_tx_hold = true;
+    const uint64_t silence = (uint64_t(outbound_airtime + 1) * (1000U - outbound_duty_permille)
+                             + outbound_duty_permille - 1U) / outbound_duty_permille;
+    regional_tx_resume = futureMillis(silence <= INT32_MAX ? (uint32_t)silence : INT32_MAX);
+    regional_tx_hold = true;
   }
 }
 
@@ -422,9 +424,7 @@ bool Dispatcher::txBudgetAllowsSend(uint32_t now) {
   uint32_t threshold = est_airtime / MIN_TX_BUDGET_AIRTIME_DIV;
   if (tx_budget_ms >= threshold) return true;
 
-  uint32_t needed = threshold - tx_budget_ms;
-  uint32_t delay_ms = (needed * 100U + (uint32_t)duty_pct - 1U) / (uint32_t)duty_pct;
-  notifyTxQueued(delay_ms + 1U);
+  waitForTxBudget(threshold - tx_budget_ms);
   return false;
 }
 
@@ -541,7 +541,7 @@ void Dispatcher::checkSend() {
   // ZEPHCORE: a hold ends when its time is reached, on any pass, so the stamp
   // never ages into the wrong half of the 32-bit clock (LLD 02 §22).
   if (tx_hold && (int32_t)(next_tx_time - now) <= 0) tx_hold = false;
-  if (srd_tx_hold && (int32_t)(srd_tx_resume - now) <= 0) srd_tx_hold = false;
+  if (regional_tx_hold && (int32_t)(regional_tx_resume - now) <= 0) regional_tx_hold = false;
 
   if (_mgr->getOutboundCount(now) == 0) {
     cad_busy_start = 0;
@@ -555,17 +555,16 @@ void Dispatcher::checkSend() {
     return;
   }
 
-  // ZEPHCORE: both protocols, including MeshCore admin traffic, obey the SRD
-  // pacing interval. Keep it across a temporary retune away from the band.
-  const bool in_srd_band = isSrdTxBand();
-  if (in_srd_band && srd_tx_hold) {
-    notifyTxQueued(srd_tx_resume - now);
+  // ZEPHCORE: keep the radio's pacing interval across configuration changes.
+  const bool restricted = getTxBand().enabled();
+  if (regional_tx_hold) {
+    notifyTxQueued(regional_tx_resume - now);
     return;
   }
 
   updateTxBudget();
 
-  if (!txBudgetAllowsSend(now)) return;  // ZEPHCORE: percentage budget, admin exempt
+  if (!restricted && !txBudgetAllowsSend(now)) return;  // ZEPHCORE: legacy budget gate
 
   // ZEPHCORE: a deferral waits for the reception it deferred to, then retries a
   // random number of LBT slots after its end, not on a timer drawn before it
@@ -661,14 +660,19 @@ void Dispatcher::checkSend() {
     } else {
       memcpy(&raw[len], outbound->payload, outbound->payload_len); len += outbound->payload_len;
       const uint32_t airtime = _radio->getEstAirtimeFor(len);
-      // ZEPHCORE: validate again at transmission time in case of a retune.
-      if ((outbound->_zc_ax25_tx && !in_srd_band) ||
-          (in_srd_band && (airtime == 0 || airtime >= SRD_MAX_FRAME_MS))) {
-        if (outbound->_zc_ax25_tx) printk("AX25 TX dropped: channel or airtime outside SRD profile\n");
-        finishAx25LinkTx(outbound, false);  // ZEPHCORE
+      // ZEPHCORE: recheck the active modem at transmit time, including after a retune.
+      if (!txFrameAllowed(airtime)) {
+        LOG_WRN("TX dropped: invalid airtime or outside configured TX limits");
+        finishAx25LinkTx(outbound, false);
         _mgr->free(outbound);
         outbound = NULL;
         notifyTxQueued(0);
+        return;
+      }
+      if (restricted && airtime > tx_budget_ms) {
+        _mgr->requeueOutbound(outbound, outbound_priority, now);
+        outbound = NULL;
+        waitForTxBudget(airtime - tx_budget_ms);
         return;
       }
 
@@ -693,7 +697,7 @@ void Dispatcher::checkSend() {
       // ZEPHCORE: cad.ceiling. Deferred that long since its first refusal: send
       // without LBT CAD; a reception in progress still holds it (LLD 02 §27).
       uint32_t ceiling = getLbtCeilingMs();
-      bool forced = !outbound->_zc_ax25_tx && ceiling != 0 && outbound->_zc_lbt_since != 0 &&
+      bool forced = !restricted && ceiling != 0 && outbound->_zc_lbt_since != 0 &&
                     now - outbound->_zc_lbt_since >= ceiling;
       bool success = forced ? _radio->startSendRawNoLbt(raw, len) : _radio->startSendRaw(raw, len);
       if (!success) {
@@ -701,7 +705,7 @@ void Dispatcher::checkSend() {
         return;
       }
       outbound_airtime = airtime;
-      outbound_in_srd_band = in_srd_band;
+      outbound_duty_permille = restricted ? effectiveDutyPermille() : 0;
       noteTxAttempt(outbound, forced ? "ceiling" : NULL, 0);
       outbound_expiry = futureMillis(max_airtime);
       cad_busy_start = 0;  // ZEPHCORE: a transmit got out
@@ -763,12 +767,12 @@ bool Dispatcher::queueAx25Link(const uint8_t* frame, size_t length, void (*done)
 
 bool Dispatcher::queueAx25Frame(const uint8_t* frame, size_t length, void (*done)(bool, uint32_t)) {
   ax25_frame decoded;
-  if (!isSrdTxBand() || length > MAX_PACKET_PAYLOAD ||
+  if (length > MAX_PACKET_PAYLOAD ||
       ax25_decode(frame, length, &decoded) != AX25_OK) {
     return false;
   }
   const uint32_t airtime = _radio->getEstAirtimeFor(length);
-  if (airtime == 0 || airtime >= SRD_MAX_FRAME_MS) return false;
+  if (!txFrameAllowed(airtime)) return false;
   Packet* packet = obtainNewPacket();
   if (!packet) return false;
   packet->_zc_ax25_tx = true;

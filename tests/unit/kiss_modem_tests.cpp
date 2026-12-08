@@ -136,7 +136,6 @@ TEST(kiss_framing_round_trip, "UNIT-KISS-001",
 TEST(ax25_kiss_round_trip, "UNIT-KISS-AX25-001",
      "AX.25 KISS preserves reserved bytes and places FCS only on the radio side") {
     test_support::Fixture f;
-    f.dispatcher.srd_band = true;
     f.begin();
     HostStream host;
     Ax25Kiss kiss(host, f.dispatcher);
