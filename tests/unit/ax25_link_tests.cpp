@@ -17,12 +17,12 @@ Ax25Link link()
 	outgoing.clear();
 	cancelled = 0;
 	queueAvailable = true;
-	Ax25Link result([](const ax25_frame &frame, bool tracked, uint32_t lifetime) {
+	Ax25Link result([](uint8_t, const ax25_frame &frame, bool tracked, uint32_t lifetime) {
 		CHECK(tracked == (frame.addresses[0].address_flag || lifetime));
 		if (!queueAvailable) return false;
 		outgoing.push_back(frame);
 		return true;
-	}, [](bool) { ++cancelled; return true; });
+	}, [](uint8_t, bool) { ++cancelled; return true; });
 	CHECK(result.configure(local));
 	return result;
 }
@@ -432,4 +432,84 @@ TEST(ax25_link_via_endpoint, "UNIT-AX25-LINK-008", "Only fully repeated frames r
 	CHECK(a.state() == State::Connecting);
 	a.receive(addPath(inbound(AX25_UA, false, true), true), 11);
 	CHECK(a.state() == State::Up);
+}
+
+TEST(ax25_link_contexts, "UNIT-AX25-LINK-009", "Four bounded contexts maintain distinct peers and refuse a fifth") {
+	static std::vector<std::pair<uint8_t, ax25_frame>> emitted;
+	emitted.clear();
+	Ax25Links bank([](uint8_t slot, const ax25_frame &frame, bool, uint32_t) {
+		emitted.emplace_back(slot, frame);
+		return true;
+	}, [](uint8_t, bool) { return true; });
+	CHECK(bank.configure(local));
+	CHECK(bank.idle());
+	for (unsigned slot = 0; slot < AX25_LINK_CONTEXTS; ++slot) {
+		ax25_address source = peer;
+		source.ssid = slot + 1;
+		bank.receive(inbound(AX25_SABM, true, true, source), 100 + slot);
+		CHECK(bank[slot].state() == State::Accepting && emitted.back().first == slot);
+		CHECK(emitted.back().second.control.type == AX25_UA);
+		bank[slot].txComplete(true, 200 + slot);
+	}
+	CHECK(!bank.idle() && !bank.configure(other));
+	bank.receive(inbound(AX25_SABM, true, true, other), 200);
+	CHECK(emitted.back().second.control.type == AX25_DM && emitted.back().second.control.poll_final);
+	CHECK(emitted.back().second.addresses[0].ssid == other.ssid);
+	CHECK(bank[0].peerAddress().ssid == 1 && bank[3].peerAddress().ssid == 4);
+
+	bank.receive(inbound(AX25_DISC, true, true, peer), 300);
+	CHECK(emitted.back().first == 1 && bank[1].state() == State::Releasing);
+	bank[1].txComplete(true, 301);
+	CHECK(!bank.connect(1, "PEER-1"));
+	bank.receive(inbound(AX25_SABM, true, true, other), 302);
+	CHECK(emitted.back().first == 1 && bank[1].state() == State::Accepting);
+	CHECK(bank[0].state() == State::Up && bank[2].state() == State::Up && bank[3].state() == State::Up);
+}
+
+TEST(ax25_link_context_independence, "UNIT-AX25-LINK-010", "Link timers, acknowledgements and receive backpressure are independent") {
+	static std::vector<std::pair<uint8_t, ax25_frame>> emitted;
+	emitted.clear();
+	Ax25Links bank([](uint8_t slot, const ax25_frame &frame, bool, uint32_t) {
+		emitted.emplace_back(slot, frame);
+		return true;
+	}, [](uint8_t, bool) { return true; });
+	CHECK(bank.configure(local));
+	CHECK(bank.connect(0, "PEER-2"));
+	CHECK(bank.connect(1, "OTH-3"));
+	bank[0].txComplete(true, 100);
+	bank[1].txComplete(true, 300);
+	bank.expire(100 + Ax25Link::T1Ms);
+	CHECK(bank[0].waitingForTx() && bank[1].timerRunning());
+	CHECK(bank.nextWake(100 + Ax25Link::T1Ms) == 200);
+	CHECK(emitted.back().first == 0 && emitted.back().second.control.type == AX25_SABM);
+	bank.receive(inbound(AX25_UA, false, true), 10101);
+	bank.receive(inbound(AX25_UA, false, true, other), 10102);
+	CHECK(bank[0].state() == State::Up && bank[1].state() == State::Up);
+
+	CHECK(bank[0].sendData(payload, sizeof(payload)));
+	const uint8_t second[] = {'B'};
+	CHECK(bank[1].sendData(second, sizeof(second)));
+	bank[1].txComplete(true, 10200);
+	bank[0].txComplete(true, 10300);
+	auto ack = supervisory(AX25_RR, 1);
+	ack.addresses[1] = other;
+	ack.addresses[1].address_flag = true;
+	bank.receive(ack, 10350);
+	CHECK(bank[0].dataPending() && !bank[1].dataPending());
+
+	bank.receive(information(0, 0, true), 10400);
+	bank.receive(information(1, 0, true), 10401);
+	auto info = information(0, 1, true);
+	info.addresses[1] = other;
+	info.addresses[1].address_flag = false;
+	info.information = second;
+	info.information_length = sizeof(second);
+	bank.receive(info, 10402);
+	CHECK(bank[0].localIsBusy() && !bank[1].localIsBusy());
+	CHECK(emitted.back().first == 1 && emitted.back().second.control.type == AX25_RR);
+	uint8_t bytes[sizeof(payload)]{};
+	size_t length;
+	bool more;
+	CHECK(bank[1].readData(bytes, sizeof(bytes), length, more, 10403));
+	CHECK(length == 1 && bytes[0] == 'B' && !more && bank[0].hasRxData());
 }

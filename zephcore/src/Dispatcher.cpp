@@ -685,9 +685,10 @@ void Dispatcher::checkSend() {
       memcpy(&raw[len], outbound->payload, outbound->payload_len); len += outbound->payload_len;
       const uint32_t airtime = _radio->getEstAirtimeFor(len);
       // ZEPHCORE: recheck the active modem at transmit time, including after a retune.
-      const uint32_t age = now - ax25_link_enqueued;
-      const bool expired = outbound == ax25_link_tx && ax25_link_lifetime &&
-          (age >= ax25_link_lifetime || airtime >= ax25_link_lifetime - age);
+      const auto* tracked = outbound->_zc_ax25_tx ? findAx25LinkTx(outbound) : nullptr;
+      const uint32_t age = tracked ? now - tracked->enqueued : 0;
+      const bool expired = tracked && tracked->lifetime &&
+          (age >= tracked->lifetime || airtime >= tracked->lifetime - age);
       if (expired || !txFrameAllowed(airtime)) {
         LOG_WRN("TX dropped: expired response or outside configured TX limits");
         finishAx25LinkTx(outbound, false);
@@ -788,11 +789,12 @@ bool Dispatcher::queueAx25(const uint8_t* frame, size_t length) {
 }
 
 // ZEPHCORE: requests and responses use the same validated queue as transparent KISS.
-bool Dispatcher::queueAx25Link(const uint8_t* frame, size_t length, void (*done)(bool, uint32_t), uint32_t lifetime) {
-  return ax25_link_rx && (!done || !ax25_link_tx) && queueAx25Frame(frame, length, done, lifetime);
+bool Dispatcher::queueAx25Link(const uint8_t* frame, size_t length, void (*done)(bool, uint32_t), uint32_t lifetime, uint8_t slot) {
+  return ax25_link_rx && slot < AX25_LINK_CONTEXTS && (!done || !ax25_link_tx[slot].packet) &&
+      queueAx25Frame(frame, length, done, lifetime, slot);
 }
 
-bool Dispatcher::queueAx25Frame(const uint8_t* frame, size_t length, void (*done)(bool, uint32_t), uint32_t lifetime) {
+bool Dispatcher::queueAx25Frame(const uint8_t* frame, size_t length, void (*done)(bool, uint32_t), uint32_t lifetime, uint8_t slot) {
   ax25_frame decoded;
   if (length > MAX_PACKET_PAYLOAD) return false;
   const auto result = ax25_decode(frame, length, &decoded);
@@ -801,12 +803,12 @@ bool Dispatcher::queueAx25Frame(const uint8_t* frame, size_t length, void (*done
        ax25_decode_extended(frame, length, &decoded) != AX25_OK)) {
     return false;
   }
-  return queueValidAx25Frame(frame, length, done, lifetime);
+  return queueValidAx25Frame(frame, length, done, lifetime, 0, slot);
 }
 
 // ZEPHCORE: the original bytes go to the host, only the queued copy changes.
 bool Dispatcher::queueValidAx25Frame(const uint8_t* frame, size_t length,
-                                     void (*done)(bool, uint32_t), uint32_t lifetime, unsigned via) {
+                                     void (*done)(bool, uint32_t), uint32_t lifetime, unsigned via, uint8_t slot) {
   if (length > MAX_PACKET_PAYLOAD) return false;
   const uint32_t airtime = _radio->getEstAirtimeFor(length);
   if (!txFrameAllowed(airtime)) return false;
@@ -823,32 +825,37 @@ bool Dispatcher::queueValidAx25Frame(const uint8_t* frame, size_t length,
     packet->payload[length - 1] = uint8_t(fcs >> 8);
   }
   if (done) {
-    ax25_link_tx = packet;
-    ax25_link_done = done;
-    ax25_link_enqueued = (uint32_t)_ms->getMillis();
-    ax25_link_lifetime = lifetime;
+    ax25_link_tx[slot] = {packet, done, (uint32_t)_ms->getMillis(), lifetime};
   }
   sendPacket(packet, 0);  // Same priority as ordinary direct MeshCore sends.
   return true;
 }
 
-// ZEPHCORE: release a tracked command exactly once, regardless of terminal verdict.
+// ZEPHCORE: identify and release the exact tracked transmission.
+Dispatcher::Ax25LinkTx* Dispatcher::findAx25LinkTx(Packet* packet) {
+  for (auto& tx : ax25_link_tx) {
+    if (tx.packet == packet) return &tx;
+  }
+  return nullptr;
+}
+
 void Dispatcher::finishAx25LinkTx(Packet* packet, bool sent) {
-  if (packet != ax25_link_tx) return;
-  auto done = ax25_link_done;
-  ax25_link_tx = nullptr;
-  ax25_link_done = nullptr;
+  auto* tx = findAx25LinkTx(packet);
+  if (!tx) return;
+  auto done = tx->done;
+  *tx = {};
   done(sent, (uint32_t)_ms->getMillis());
 }
 
 // ZEPHCORE: a late Final can supersede a queued retry. An already started
 // transmit keeps its radio lifecycle. A queue deadline preserves its callback.
-bool Dispatcher::cancelAx25LinkTx(bool queuedOnly) {
-  auto* packet = ax25_link_tx;
+bool Dispatcher::cancelAx25LinkTx(bool queuedOnly, uint8_t slot) {
+  if (slot >= AX25_LINK_CONTEXTS) return false;
+  auto& tx = ax25_link_tx[slot];
+  auto* packet = tx.packet;
   if (!packet) return true;
   if (queuedOnly && packet == outbound) return false;
-  ax25_link_tx = nullptr;
-  ax25_link_done = nullptr;
+  tx = {};
   for (int i = 0; i < _mgr->getOutboundTotal(); ++i) {
     if (_mgr->getOutboundByIdx(i) == packet) {
       releasePacket(_mgr->removeOutboundByIdx(i));

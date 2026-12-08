@@ -958,27 +958,33 @@ static void ax25_timer_wake(struct k_timer *)
 }
 K_TIMER_DEFINE(ax25_timer, ax25_timer_wake, nullptr);
 
+static void update_ax25_timer();
+
+template<uint8_t Slot>
 static void ax25_link_completed(bool sent, uint32_t now);
 
-static Ax25Link ax25_link([](const ax25_frame &frame, bool tracked, uint32_t lifetime) {
+static Ax25Links ax25_links([](uint8_t slot, const ax25_frame &frame, bool tracked, uint32_t lifetime) {
+	static constexpr void (*callbacks[])(bool, uint32_t) = {
+		ax25_link_completed<0>, ax25_link_completed<1>, ax25_link_completed<2>, ax25_link_completed<3>,
+	};
 	uint8_t bytes[MAX_PACKET_PAYLOAD];
 	size_t length;
 	return ax25_encode(&frame, bytes, sizeof(bytes), &length) == AX25_OK &&
-		companion_mesh.queueAx25Link(bytes, length, tracked ? ax25_link_completed : nullptr, lifetime);
-}, [](bool queuedOnly) { return companion_mesh.cancelAx25LinkTx(queuedOnly); });
+		companion_mesh.queueAx25Link(bytes, length, tracked ? callbacks[slot] : nullptr, lifetime, slot);
+}, [](uint8_t slot, bool queuedOnly) { return companion_mesh.cancelAx25LinkTx(queuedOnly, slot); });
 
 static bool configure_ax25_link(const ax25_address &address);
 #if IS_ENABLED(CONFIG_ZEPHCORE_WA8DED)
 static bool ax25_uart_wa8ded;
-static Wa8dedHost wa8ded(kiss_uart, ax25_link, configure_ax25_link);
+static Wa8dedHost wa8ded(kiss_uart, ax25_links, configure_ax25_link);
 #endif
 
 static void update_ax25_timer()
 {
 #if IS_ENABLED(CONFIG_ZEPHCORE_WA8DED)
-	if (ax25_uart_wa8ded) wa8ded.observeLink();
+	if (ax25_uart_wa8ded) wa8ded.observeLinks();
 #endif
-	const auto delay = ax25_link.nextWake(k_uptime_get_32());
+	const auto delay = ax25_links.nextWake(k_uptime_get_32());
 	if (delay != Ax25Link::NoWake) {
 		k_timer_start(&ax25_timer, K_MSEC(MAX(delay, 1U)), K_NO_WAIT);
 	} else {
@@ -988,23 +994,23 @@ static void update_ax25_timer()
 
 static bool ax25_link_idle()
 {
-	return ax25_link.state() == Ax25Link::State::Down && companion_mesh.ax25TxIdle();
+	return ax25_links.idle() && companion_mesh.ax25TxIdle();
 }
 
 static bool configure_ax25_link(const ax25_address &address)
 {
 	if (!ax25_link_idle()) {
-		const auto &local = ax25_link.localAddress();
+		const auto &local = ax25_links.localAddress();
 		return address.callsign_length && address.callsign_length == local.callsign_length &&
 			address.ssid == local.ssid && !memcmp(address.callsign, local.callsign, local.callsign_length);
 	}
-	if (!ax25_link.configure(address)) return false;
-	bool ownsAx25 = ax25_link.enabled();
+	if (!ax25_links.configure(address)) return false;
+	bool ownsAx25 = ax25_links.enabled();
 #if IS_ENABLED(CONFIG_ZEPHCORE_WA8DED)
 	ownsAx25 |= ax25_uart_wa8ded;
 #endif
 	companion_mesh.setAx25LinkRx(ownsAx25 ? +[](const ax25_frame &frame) {
-		ax25_link.receive(frame, k_uptime_get_32());
+		ax25_links.receive(frame, k_uptime_get_32());
 		update_ax25_timer();
 	} : nullptr);
 	return true;
@@ -1049,15 +1055,16 @@ static bool ax25_uart_cli(const char *line, char *reply)
 }
 #endif
 
+template<uint8_t Slot>
 static void ax25_link_completed(bool sent, uint32_t now)
 {
-	ax25_link.txComplete(sent, now);
+	ax25_links[Slot].txComplete(sent, now);
 	update_ax25_timer();
 }
 
 static void process_ax25_timer()
 {
-	ax25_link.expire(k_uptime_get_32());
+	ax25_links.expire(k_uptime_get_32());
 	update_ax25_timer();
 }
 
@@ -1074,8 +1081,37 @@ static bool ax25_link_cli(const char *line, char *reply)
 #if IS_ENABLED(CONFIG_ZEPHCORE_WA8DED)
 	if (ax25_uart_cli(line, reply)) return true;
 #endif
+	// Link-specific CLI verbs accept a slot immediately after the verb.
+	unsigned slot = 0;
+	const char *arg = nullptr;
+	enum class Command { None, Link, Data, Read, Send, Connect, Disconnect };
+	Command command = Command::None;
+	constexpr struct { const char *verb; Command command; } verbs[] = {
+		{"get ax25.link", Command::Link}, {"get ax25.data", Command::Data},
+		{"ax25 read", Command::Read}, {"ax25 sendhex", Command::Send},
+		{"ax25 connect", Command::Connect}, {"ax25 disconnect", Command::Disconnect},
+	};
+	for (const auto &verb : verbs) {
+		const size_t length = strlen(verb.verb);
+		if (strncmp(line, verb.verb, length) != 0 || (line[length] && line[length] != ' ')) continue;
+		command = verb.command;
+		arg = line + length;
+		while (*arg == ' ') ++arg;
+		const bool hasPayload = command == Command::Connect || command == Command::Send;
+		if (*arg >= '1' && *arg <= '0' + AX25_LINK_CONTEXTS &&
+		    (arg[1] == ' ' || (!arg[1] && !hasPayload))) {
+			slot = *arg++ - '1';
+			while (*arg == ' ') ++arg;
+		}
+		if ((!hasPayload && *arg) || (hasPayload && !*arg)) {
+			strcpy(reply, "Error: invalid AX25 arguments");
+			return true;
+		}
+		break;
+	}
+	auto &ax25_link = ax25_links[slot];
 	constexpr size_t cliDataBytes = 60;
-	if (strcmp(line, "get ax25.data") == 0) {
+	if (command == Command::Data) {
 		snprintf(reply, CLI_REPLY_SIZE,
 			 "vs=%u va=%u vr=%u pending=%u busy=%u sent=%u repeated=%u received=%u duplicates=%u",
 			 ax25_link.txSequence(), ax25_link.txAcknowledged(), ax25_link.rxSequence(),
@@ -1084,7 +1120,7 @@ static bool ax25_link_cli(const char *line, char *reply)
 			 (unsigned)ax25_link.dataReceived(), (unsigned)ax25_link.duplicates());
 		return true;
 	}
-	if (strcmp(line, "ax25 read") == 0) {
+	if (command == Command::Read) {
 		uint8_t data[cliDataBytes];
 		size_t length;
 		bool more;
@@ -1102,9 +1138,7 @@ static bool ax25_link_cli(const char *line, char *reply)
 		update_ax25_timer();
 		return true;
 	}
-	constexpr char sendHex[] = "ax25 sendhex ";
-	if (strncmp(line, sendHex, sizeof(sendHex) - 1) == 0) {
-		const char *arg = line + sizeof(sendHex) - 1;
+	if (command == Command::Send) {
 		const size_t digits = strlen(arg);
 		uint8_t bytes[cliDataBytes];
 		strcpy(reply, "Usage: ax25 sendhex HEX (1-60 bytes)");
@@ -1119,8 +1153,8 @@ static bool ax25_link_cli(const char *line, char *reply)
 		update_ax25_timer();
 		return true;
 	}
-	if (strcmp(line, "get ax25.link") == 0) {
-		if (!ax25_link.enabled()) {
+	if (command == Command::Link) {
+		if (!ax25_links.enabled()) {
 #if IS_ENABLED(CONFIG_ZEPHCORE_WA8DED)
 			strcpy(reply, ax25_uart_wa8ded ? "mode=wa8ded state=down" : "mode=kiss");
 #else
@@ -1130,7 +1164,7 @@ static bool ax25_link_cli(const char *line, char *reply)
 		}
 		static const char *const states[] = {"down", "connecting", "up", "disconnecting", "accepting", "releasing"};
 		static const char *const results[] = {"none", "connected", "released", "refused", "timeout", "tx-failed"};
-		const auto &local = ax25_link.localAddress();
+		const auto &local = ax25_links.localAddress();
 		const auto &peer = ax25_link.peerAddress();
 		snprintf(reply, CLI_REPLY_SIZE,
 			 "mode=link local=%.*s-%u peer=%.*s-%u state=%s pending=%u attempts=%u t1_ms=%u result=%s",
@@ -1142,17 +1176,16 @@ static bool ax25_link_cli(const char *line, char *reply)
 		return true;
 	}
 	constexpr char setLocal[] = "set ax25.local ";
-	constexpr char connect[] = "ax25 connect ";
 	if (strncmp(line, setLocal, sizeof(setLocal) - 1) == 0) {
-		const char *arg = line + sizeof(setLocal) - 1;
+		const char *localArg = line + sizeof(setLocal) - 1;
 		ax25_address address{};
 		if (!ax25_link_idle()) {
 			strcpy(reply, "Error: AX25 link or transmit active");
-		} else if ((strcmp(arg, "off") != 0 && !parse_ax25_address(arg, arg + strlen(arg), address)) ||
+		} else if ((strcmp(localArg, "off") != 0 && !parse_ax25_address(localArg, localArg + strlen(localArg), address)) ||
 			   !configure_ax25_link(address)) {
 			strcpy(reply, "Usage: set ax25.local CALL[-SSID]|off");
 		} else {
-			if (ax25_link.enabled()) strcpy(reply, "OK - AX25 link mode");
+			if (ax25_links.enabled()) strcpy(reply, "OK - AX25 link mode");
 #if IS_ENABLED(CONFIG_ZEPHCORE_WA8DED)
 			else if (ax25_uart_wa8ded) strcpy(reply, "OK - AX25 local address cleared");
 #endif
@@ -1160,13 +1193,12 @@ static bool ax25_link_cli(const char *line, char *reply)
 		}
 		return true;
 	}
-	if (strncmp(line, connect, sizeof(connect) - 1) == 0) {
-		const char *arg = line + sizeof(connect) - 1;
-		const bool queued = ax25_link.connect(arg);
+	if (command == Command::Connect) {
+		const bool queued = ax25_links.connect(slot, arg);
 		strcpy(reply, queued ? "OK - SABM queued" : "Error: cannot queue SABM");
 		return true;
 	}
-	if (strcmp(line, "ax25 disconnect") == 0) {
+	if (command == Command::Disconnect) {
 		strcpy(reply, ax25_link.disconnect() ? "OK - DISC queued" : "Error: cannot queue DISC");
 		update_ax25_timer();
 		return true;

@@ -787,7 +787,7 @@ struct Ax25TestNode : test_support::Fixture {
 };
 Ax25TestNode *nodes[2];
 
-template<unsigned I> bool enqueue(const ax25_frame &frame, bool tracked, uint32_t lifetime)
+template<unsigned I> bool enqueue(uint8_t, const ax25_frame &frame, bool tracked, uint32_t lifetime)
 {
 	uint8_t bytes[184];
 	size_t size;
@@ -796,7 +796,7 @@ template<unsigned I> bool enqueue(const ax25_frame &frame, bool tracked, uint32_
 		nodes[I]->link.txComplete(sent, now);
 	} : nullptr, lifetime);
 }
-template<unsigned I> bool cancel(bool queuedOnly) {
+template<unsigned I> bool cancel(uint8_t, bool queuedOnly) {
 	return nodes[I]->dispatcher.cancelAx25LinkTx(queuedOnly);
 }
 template<unsigned I> void receive(const ax25_frame &frame) { nodes[I]->link.receive(frame, nodes[I]->clock.now); }
@@ -890,4 +890,26 @@ TEST(dispatch_late_ua, "UNIT-DISPATCH-AX25-008", "A late UA after the third SABM
 
 TEST(dispatch_ua_completion, "UNIT-DISPATCH-AX25-009", "The UA response deadline preserves a pending radio completion") {
 	checkUaTiming(false);
+}
+
+TEST(dispatch_ax25_independent_slots, "UNIT-DISPATCH-AX25-013", "A cancellation or completion in one slot never releases another slot") {
+	Fixture f;
+	f.begin();
+	f.dispatcher.setAx25LinkRx(+[](const ax25_frame &) {});
+	static unsigned first, second;
+	first = second = 0;
+	auto done1 = +[](bool sent, uint32_t) { CHECK(sent); ++first; };
+	auto done2 = +[](bool sent, uint32_t) { CHECK(sent); ++second; };
+	CHECK(f.dispatcher.queueAx25Link(ax25Ui, sizeof(ax25Ui), done1, 0, 0));
+	CHECK(!f.dispatcher.queueAx25Link(ax25Ui, sizeof(ax25Ui), done1, 0, 0));
+	CHECK(f.dispatcher.queueAx25Link(ax25Ui, sizeof(ax25Ui), done2, 0, 1));
+	f.dispatcher.loop();
+	CHECK(!f.dispatcher.cancelAx25LinkTx(true, 0));
+	CHECK(f.dispatcher.cancelAx25LinkTx(true, 1));
+	CHECK(f.dispatcher.queueAx25Link(ax25Ui, sizeof(ax25Ui), done2, 0, 1));
+	f.complete();
+	CHECK(first == 1 && second == 0 && !f.dispatcher.ax25TxIdle());
+	f.complete();
+	CHECK(first == 1 && second == 1 && f.dispatcher.ax25TxIdle());
+	CHECK(f.pool.getFreeCount() == 32);
 }
