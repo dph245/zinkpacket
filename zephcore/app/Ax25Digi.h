@@ -46,6 +46,8 @@ private:
 	uint8_t viaCount = 0, split = 0;
 	bool inUse = false, secondStarted = false, restarting = false;
 	Segment initiating = Upstream;
+	Segment draining = Unmatched;
+	uint32_t drainStarted = 0;
 	Release upstreamRelease, downstreamRelease;
 	bool forwardPending = false;
 	uint32_t forwardAttempted = 0;

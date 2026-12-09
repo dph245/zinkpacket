@@ -124,3 +124,14 @@ eight local links. Each relay segment has a dedicated Dispatcher
 slot for a tracked transmission and one for supervisory replies.
 The refusal slot handles a ninth pair. Radio packet-pool size,
 relay admission reserve and airtime scheduling are unchanged.
+
+## Sprint 29 amendment
+
+For DISC from an established peer, continue forwarding its accepted
+data in the same session. Answer UA locally and preserve any accepted
+input mailbox through that release. Retain the output window until
+the following segment acknowledges it, then send DISC there. Hold
+reverse reception while draining. If the remaining segment fails or
+the drain reaches `(N2 + 1) × T1` from the first DISC, fall through to
+pair release and discard any undeliverable data. This bounds ownership
+even when the next station answers every T1 enquiry with RNR.

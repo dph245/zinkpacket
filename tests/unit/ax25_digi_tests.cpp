@@ -132,6 +132,72 @@ TEST(ax25_digi_setup_and_release, "UNIT-AX25-SEGMENT-001", "Segment setup preser
 	CHECK(!f.digi.active());
 }
 
+TEST(ax25_digi_disc_drains_accepted_data, "UNIT-AX25-SEGMENT-021", "An orderly relay DISC drains accepted data or closes at the deadline") {
+	for (bool forward : {true, false}) {
+		for (bool ready : {true, false}) {
+			Fixture f;
+			const uint8_t requester = forward ? 0 : 1;
+			const uint8_t next = 1 - requester;
+			const auto &in = forward ? f.digi.up() : f.digi.down();
+			const auto &out = forward ? f.digi.down() : f.digi.up();
+			f.receive(AX25_SABM, true, true, 1);
+			f.digi.txComplete(0, true, 2);
+			f.digi.txComplete(1, true, 3);
+			f.receive(AX25_UA, false, false, 4);
+			f.receive(AX25_I, forward, true, 5);
+			f.digi.txComplete(next, true, 6);
+			CHECK(f.digi.receive(incoming(AX25_RNR, !forward, false, false), relay, false, 7));
+			auto second = incoming(AX25_I, forward, true);
+			const uint8_t secondPayload[]{0x00, 0xc0, 0xdb, 0xff};
+			second.control.send_sequence = 1;
+			second.information = secondPayload;
+			CHECK(f.digi.receive(second, relay, false, 8));
+			f.digi.expire(8 + Ax25Link::T2Ms);
+			CHECK(f.sent.back().segment == requester && f.sent.back().frame.control.type == AX25_RNR &&
+			      f.sent.back().frame.control.receive_sequence == 2);
+
+			const auto discAt = 9 + Ax25Link::T2Ms;
+			f.receive(AX25_DISC, forward, true, discAt);
+			const auto ua = f.sent.size();
+			CHECK(f.sent.back().segment == requester && f.sent.back().frame.control.type == AX25_UA &&
+			      f.sent.back().frame.control.poll_final);
+			f.digi.txComplete(requester, true, discAt + 1);
+			CHECK(f.sent.size() == ua && in.state() == State::Down && out.state() == State::Up);
+			CHECK(in.hasRxData() && out.dataPending() && out.peerIsBusy());
+
+			uint32_t closedAt;
+			if (ready) {
+				auto rr = incoming(AX25_RR, !forward, false, false);
+				rr.control.receive_sequence = 1;
+				CHECK(f.digi.receive(rr, relay, false, discAt + 2));
+				CHECK(f.sent.back().segment == next && f.sent.back().frame.control.type == AX25_I &&
+				      f.sent.back().frame.control.send_sequence == 1);
+				CHECK(f.sent.back().information == std::vector<uint8_t>(secondPayload, secondPayload + sizeof(secondPayload)));
+				f.digi.txComplete(next, true, discAt + 3);
+				CHECK(!in.hasRxData() && out.dataPending());
+				rr.control.receive_sequence = 2;
+				closedAt = discAt + 4;
+				CHECK(f.digi.receive(rr, relay, false, closedAt));
+			} else {
+				const auto deadline = discAt + Ax25Link::SetupRetryWindowMs;
+				// A repeated busy response can keep the segment alive past the drain deadline.
+				f.digi.expire(6 + Ax25Link::T1Ms);
+				CHECK(f.sent.back().frame.control.poll_final && f.sent.back().frame.addresses[0].address_flag);
+				f.digi.txComplete(next, true, deadline - 2);
+				f.receive(AX25_RNR, !forward, false, deadline - 1);
+				CHECK(f.digi.nextWake(deadline - 1) == 1);
+				f.digi.expire(deadline);
+				closedAt = deadline;
+			}
+			CHECK(f.sent.back().segment == next && f.sent.back().frame.control.type == AX25_DISC);
+			CHECK(f.digi.buffered() == 0);
+			f.digi.txComplete(next, true, closedAt + 1);
+			f.receive(AX25_UA, !forward, false, closedAt + 2);
+			CHECK(!f.digi.active() && f.digi.buffered() == 0);
+		}
+	}
+}
+
 TEST(ax25_digi_unreachable, "UNIT-AX25-SEGMENT-002", "Only downstream retries setup and upstream closes after final failure") {
 	Fixture f;
 	f.receive(AX25_SABM, true, true, 1);

@@ -179,7 +179,7 @@ void Ax25Link::finish(State state, Result result)
 	releaseData(txCount);
 	txHead = replay = recoveryCount = 0;
 	if (state == State::Down && current != State::Down) windowOverride = 0;
-	if (receiveMode != ReceiveMode::Endpoint) rxAvailable = false;
+	if (receiveMode != ReceiveMode::Endpoint && !preserveRelayRx) rxAvailable = false;
 	pollOutstanding = peerBusy = localBusy = rejectSent = receivedInSequence = false;
 	current = state;
 	lastResult = result;
