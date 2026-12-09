@@ -153,6 +153,7 @@ void Ax25Digi::advance(uint32_t now)
 	if (draining != Unmatched) {
 		auto &rx = draining == Upstream ? upstream : downstream;
 		auto &tx = draining == Upstream ? downstream : upstream;
+		rx.cancelPoolWait();
 		upstream.setReceiveMode(Ax25Link::ReceiveMode::Held, now);
 		downstream.setReceiveMode(Ax25Link::ReceiveMode::Held, now);
 		if (tx.state() == State::Up && now - drainStarted < Ax25Link::SetupRetryWindowMs) {
@@ -199,13 +200,19 @@ void Ax25Digi::advance(uint32_t now)
 		const bool reverseBlocked = forward(downstream, upstream, now);
 		forwardPending = forwardBlocked || reverseBlocked;
 		forwardAttempted = now;
+	} else {
+		upstream.cancelPoolWait();
+		downstream.cancelPoolWait();
 	}
 }
 
 bool Ax25Digi::forward(Ax25Link &rx, Ax25Link &tx, uint32_t now)
 {
-	if (!rx.hasRxData() || !tx.canSendData()) return false;
-	if (!tx.sendInformation(rx.rxData, rx.rxLength, rx.rxPid, rx.rxPidLength)) return true;
+	if (!rx.hasRxData() || !tx.canSendData()) {
+		tx.cancelPoolWait();
+		return false;
+	}
+	if (!tx.sendInformation(rx.rxData, rx.rxLength, rx.rxPid, rx.rxPidLength, true)) return true;
 	rx.releaseReceive(now);
 	return false;
 }

@@ -8,8 +8,9 @@
 class Ax25Digi {
 public:
 	using ClearReplies = void (*)(uint8_t);
-	Ax25Digi(Ax25TxPool &pool, Ax25Link::Send send, Ax25Link::Cancel cancel, uint8_t firstSegment = 0)
-		: upstream(pool, send, cancel, firstSegment), downstream(pool, send, cancel, firstSegment + 1)
+	Ax25Digi(Ax25TxPool &pool, Ax25Link::Send send, Ax25Link::Cancel cancel, uint8_t firstSegment = 0,
+		 Ax25Link::AirtimeHeld held = nullptr)
+		: upstream(pool, send, cancel, firstSegment, held), downstream(pool, send, cancel, firstSegment + 1, held)
 	{}
 
 	bool receive(const ax25_frame &frame, const ax25_address &digi, bool extended, uint32_t now,
@@ -58,11 +59,12 @@ private:
 class Ax25Digis {
 public:
 	using ClearReplies = Ax25Digi::ClearReplies;
-	Ax25Digis(Ax25TxPool &pool, Ax25Link::Send send, Ax25Link::Cancel cancel, ClearReplies clearReplies)
-		: pairs{{pool, send, cancel, 0}, {pool, send, cancel, 2},
-			{pool, send, cancel, 4}, {pool, send, cancel, 6},
-			{pool, send, cancel, 8}, {pool, send, cancel, 10},
-			{pool, send, cancel, 12}, {pool, send, cancel, 14}},
+	Ax25Digis(Ax25TxPool &pool, Ax25Link::Send send, Ax25Link::Cancel cancel, ClearReplies clearReplies,
+		  Ax25Link::AirtimeHeld held = nullptr)
+		: pairs{{pool, send, cancel, 0, held}, {pool, send, cancel, 2, held},
+			{pool, send, cancel, 4, held}, {pool, send, cancel, 6, held},
+			{pool, send, cancel, 8, held}, {pool, send, cancel, 10, held},
+			{pool, send, cancel, 12, held}, {pool, send, cancel, 14, held}},
 		  send(send), clearReplies(clearReplies)
 	{}
 

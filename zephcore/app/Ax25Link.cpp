@@ -178,7 +178,7 @@ void Ax25Link::finish(State state, Result result)
 	drainBeforeDisconnect = false;
 	cancelQueued();
 	t1Running = false;
-	dataAdmissionPending = false;
+	dataAdmissionPending = recoveryPollPending = false;
 	replyPending = replyFinal = false;
 	vs = va = vr = 0;
 	releaseData(txCount);
@@ -213,12 +213,17 @@ bool Ax25Link::startData()
 void Ax25Link::continueData(uint32_t now)
 {
 	if (dataAdmissionPending && timeLeft(now, dataAdmissionAttempted, T2Ms)) return;
-	if (startData()) {
+	if (recoveryPollPending ? queuePoll() : startData()) {
+		if (recoveryPollPending) ++recoveryCount;
+		recoveryPollPending = false;
 		dataAdmissionPending = false;
-	} else if (dataAdmissionPending && !timeLeft(now, dataAdmissionStarted, T1Ms)) {
+		return;
+	}
+	const bool paced = airtimeHeld && airtimeHeld();
+	if (!paced && dataAdmissionPending && !timeLeft(now, dataAdmissionStarted, LocalAdmissionMs)) {
 		finish(State::Down, Result::TxFailed);
 	} else {
-		if (!dataAdmissionPending) dataAdmissionStarted = now;
+		if (!dataAdmissionPending || paced) dataAdmissionStarted = now;
 		dataAdmissionAttempted = now;
 		dataAdmissionPending = true;
 	}
@@ -251,10 +256,13 @@ void Ax25Link::setMaxFrame(uint8_t window, uint32_t now)
 	if (current == State::Up) continueData(now);
 }
 
-bool Ax25Link::sendInformation(const uint8_t *data, size_t length, const uint8_t *pid, uint8_t pidLength)
+bool Ax25Link::sendInformation(const uint8_t *data, size_t length, const uint8_t *pid, uint8_t pidLength,
+			       bool waitForEntry)
 {
 	if (!canSendData() || length > maxTxInfo() + 1 - pidLength) return false;
-	const auto index = pool.acquire(dataPending());
+	const auto waiter = waitForEntry ? slot : Ax25TxPool::NoWaiter;
+	const bool extra = dataPending();
+	const auto index = pool.acquire(extra, waiter);
 	if (index == Ax25TxPool::NoEntry) return false;
 	auto &info = pool.frames[index];
 	memcpy(info.bytes, pid, pidLength);
@@ -263,7 +271,10 @@ bool Ax25Link::sendInformation(const uint8_t *data, size_t length, const uint8_t
 	info.length = length;
 	txWindow[(txHead + txCount) % MaxWindow] = index;
 	++txCount;
-	if (startData()) return true;
+	if (startData()) {
+		pool.admitted(extra, waiter);
+		return true;
+	}
 	pool.release(index, --txCount != 0);
 	return false;
 }
@@ -351,11 +362,12 @@ void Ax25Link::acknowledge(uint8_t nr, uint32_t now)
 	if (queued == Tx::Data && unsigned((queuedSequence - va) & 7) < count) cancelQueued();
 	releaseData(count);
 	va = nr;
+	if (!dataPending()) recoveryPollPending = false;
 	if (replay > txOutstanding()) replay = txOutstanding();
 	if (queued == Tx::Poll && !pollOutstanding && !dataPending()) cancelQueued();
 	if (!pollOutstanding) {
 		recoveryCount = 0;
-		t1Running = queued != Tx::Poll && txOutstanding() != 0;
+		t1Running = queued != Tx::Poll && !recoveryPollPending && txOutstanding() != 0;
 		t1Deferred = false;
 		t1Started = now;
 		armedT1 = dataT1Ms();
@@ -416,10 +428,14 @@ void Ax25Link::receiveSupervisory(const ax25_control &control, bool command, uin
 	}
 
 	if (peerBusy && queued == Tx::Data) cancelQueued();
-	if (!peerBusy && wasBusy && queued == Tx::Poll && !pollOutstanding) cancelQueued();
+	if (!peerBusy && wasBusy && !pollOutstanding) {
+		if (queued == Tx::Poll) cancelQueued();
+		recoveryPollPending = false;
+	}
 
 	if (!command && control.poll_final) {
 		if (queued == Tx::Poll) cancelQueued();
+		recoveryPollPending = false;
 		pollOutstanding = false;
 		if (!txOutstanding()) recoveryCount = 0;
 		if (peerBusy) {
@@ -440,6 +456,7 @@ void Ax25Link::receiveSupervisory(const ax25_control &control, bool command, uin
 			return;
 		}
 		if (queued == Tx::Data || queued == Tx::Poll) cancelQueued();
+		recoveryPollPending = false;
 		replay = txOutstanding();
 		noteLoss();
 		t1Running = false;
@@ -718,9 +735,16 @@ void Ax25Link::expire(uint32_t now, uint32_t t3Interval)
 				estimatedT1 = armedT1 < MaxAdaptiveT1Ms / 2 ? 2 * armedT1 : MaxAdaptiveT1Ms;
 			}
 		}
-		if (recoveryCount >= N2) finish(State::Down, Result::Timeout);
-		else if (!queuePoll()) finish(State::Down, Result::TxFailed);
-		else ++recoveryCount;
+		if (recoveryCount >= N2) {
+			finish(State::Down, Result::Timeout);
+		} else if (queuePoll()) {
+			++recoveryCount;
+		} else if (airtimeHeld && airtimeHeld()) {
+			recoveryPollPending = dataAdmissionPending = true;
+			dataAdmissionStarted = dataAdmissionAttempted = now;
+		} else {
+			finish(State::Down, Result::TxFailed);
+		}
 	} else if (sentAttempts > N2) {
 		finish(State::Down, Result::Timeout);
 	} else if (emit(route, current == State::Connecting ? AX25_SABM : AX25_DISC, true, true)) {

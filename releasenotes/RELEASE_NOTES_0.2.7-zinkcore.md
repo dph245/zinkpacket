@@ -70,6 +70,10 @@
   can be enabled independently. Both are off at boot.
   [Sprint 30](../docs/ZINKPACKET_SPRINT_30.md)
 
+- Accepted AX.25 I frames survive local queue pressure during airtime
+  holds. Additional TX entries rotate among waiting intelligent relay
+  segments. [Review fixes](../docs/ZINKPACKET_REVIEW_FIX_21_30.md)
+
 - `set radio.txband` configures one regional TX band and airtime limit per
   radio for MeshCore and AX.25. AX.25 is available on radio presets supported
   by the hardware. The optional TX band is off by default.

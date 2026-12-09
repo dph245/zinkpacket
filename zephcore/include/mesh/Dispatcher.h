@@ -224,6 +224,10 @@ class Dispatcher {
   uint32_t outbound_airtime = 0, regional_tx_resume = 0, n_sent_ax25 = 0;
   uint16_t outbound_duty_permille = 0;
   bool regional_tx_hold = false;
+#if defined(CONFIG_ZEPHCORE_AX25_LINK)
+  bool tx_budget_hold = false;
+  uint32_t tx_budget_resume = 0;
+#endif
   uint32_t next_tx_time;
   uint32_t cad_busy_start;
   uint32_t radio_nonrx_start;
@@ -374,6 +378,9 @@ public:
 #endif
   bool queueAx25Link(const uint8_t* frame, size_t length, void (*done)(bool, uint32_t) = nullptr, uint32_t lifetime = 0, uint8_t slot = 0);
   bool cancelAx25LinkTx(bool queuedOnly = false, uint8_t slot = 0);
+#if defined(CONFIG_ZEPHCORE_AX25_LINK)
+  bool txAirtimeHeld() const;
+#endif
 
   uint32_t getTotalAirTime() const { return total_air_time; }
   uint32_t getReceiveAirTime() const {return rx_air_time; }

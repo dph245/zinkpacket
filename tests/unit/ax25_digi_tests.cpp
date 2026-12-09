@@ -951,7 +951,7 @@ TEST(ax25_digi_adapts_per_segment, "UNIT-AX25-SEGMENT-022", "Only the relay segm
 	CHECK(f.txPool.used() == 0);
 }
 
-TEST(review_ax25_pool_priority, "REVIEW-AX25-21-30-003", "One free shared credit is repeatedly assigned to the first waiting relay pair") {
+TEST(review_ax25_pool_priority, "REVIEW-AX25-21-30-003", "One free shared credit rotates across waiting relay segments") {
 	for (bool olderInFirstSlot : {false, true}) {
 		DigiBankFixture f;
 		const auto send = +[](uint8_t, const ax25_frame &, bool, uint32_t) { return true; };
@@ -968,7 +968,7 @@ TEST(review_ax25_pool_priority, "REVIEW-AX25-21-30-003", "One free shared credit
 			for (unsigned i = 0; i < 7; ++i) CHECK(local.sendData(payload, sizeof(payload)));
 		}
 		CHECK(f.txPool.sharedUsed() == Ax25TxPool::SharedCapacity);
-		f.bank.setMaxFrame(2);
+		f.bank.setMaxFrame(7);
 		f.connect(0, 2, 10);
 		f.connect(1, 3, 20);
 
@@ -977,11 +977,6 @@ TEST(review_ax25_pool_priority, "REVIEW-AX25-21-30-003", "One free shared credit
 			frame.addresses[0].ssid = ssid;
 			frame.control.send_sequence = ns & 7;
 			CHECK(f.bank.receive(frame, relay, false, now));
-		};
-		const auto relayAck = [&](uint8_t nr, uint32_t now) {
-			auto rr = incoming(AX25_RR, false, false, false);
-			rr.control.receive_sequence = nr & 7;
-			CHECK(f.bank.receive(rr, relay, false, now));
 		};
 		auto localAck = setup;
 		localAck.addresses[0].address_flag = false;
@@ -1002,21 +997,24 @@ TEST(review_ax25_pool_priority, "REVIEW-AX25-21-30-003", "One free shared credit
 		ingress(secondWaiting, 1, 35);
 		CHECK(f.bank[0].up().hasRxData() && f.bank[1].up().hasRxData());
 
+		uint8_t forwarded[] = {1, 1};
 		for (unsigned round = 1; round <= 4; ++round) {
 			const auto time = 40 + round * Ax25Link::T2Ms;
+			const unsigned winner = (round - 1) % 2;
+			const unsigned other = 1 - winner;
 			CHECK(f.bank.nextWake(time) == 0);
 			locals[0].txComplete(true, time - 1);
 			localAck.control.receive_sequence = round;
 			locals[0].receive(localAck, time - 1);
 			CHECK(f.txPool.sharedUsed() == Ax25TxPool::SharedCapacity - 1);
+			CHECK(!locals[0].sendData(payload, sizeof(payload)));
 			f.bank.expire(time);
-			CHECK(!f.bank[0].up().hasRxData() && f.bank[0].down().txBuffered() == 2);
-			CHECK(f.bank[1].up().hasRxData() && f.bank[1].down().txBuffered() == 1);
+			++forwarded[winner];
+			CHECK(!f.bank[winner].up().hasRxData() && f.bank[winner].down().txBuffered() == forwarded[winner]);
+			CHECK(f.bank[other].up().hasRxData() && f.bank[other].down().txBuffered() == forwarded[other]);
 			CHECK(f.txPool.sharedUsed() == Ax25TxPool::SharedCapacity);
-			f.bank.txComplete(1, true, time + 1);
-			relayAck(round, time + 2);
-			CHECK(locals[0].sendData(payload, sizeof(payload)));
-			ingress(2, round + 1, time + 3);
+			f.bank.txComplete(2 * winner + 1, true, time + 1);
+			ingress(2 + winner, forwarded[winner], time + 2);
 			CHECK(f.bank[0].up().hasRxData() && f.bank[1].up().hasRxData());
 		}
 
@@ -1030,6 +1028,6 @@ TEST(review_ax25_pool_priority, "REVIEW-AX25-21-30-003", "One free shared credit
 		CHECK(f.txPool.sharedUsed() == Ax25TxPool::SharedCapacity - 2);
 		f.bank.expire(time);
 		CHECK(!f.bank[0].up().hasRxData() && !f.bank[1].up().hasRxData());
-		CHECK(f.bank[0].down().txBuffered() == 2 && f.bank[1].down().txBuffered() == 2);
+		CHECK(f.bank[0].down().txBuffered() == 4 && f.bank[1].down().txBuffered() == 4);
 	}
 }

@@ -101,3 +101,21 @@ RNR without progress. A reduced window retains accepted frames. A
 manual per-channel WA8DED setting takes precedence through release.
 The endpoint and relay banks each select off, data T1, MAXFRAME
 or both while their links are idle. Both banks start off.
+
+## Review follow-up for Sprints 21–30
+
+The Dispatcher exposes its active regional pacing or duty-budget hold
+to AX.25 links. If the radio queue rejects a frame during a hold, retry
+local admission at T2 and renew the local admission interval. Retain
+an accepted I frame and defer an unadmitted T1 recovery poll. N2 is
+charged once the poll enters the queue, and the next T1 starts at
+its radio completion. A local queue failure outside the airtime
+hold retains the bounded admission policy.
+
+Relay segments with retained ingress data wait for an additional pool
+entry in a 16-bit set. Successful grants advance a round-robin cursor.
+A waiting relay with a usable window has priority over opportunistic
+host requests for additional entries. A refused host write has no
+retained data, so it leaves no waiter. The guaranteed first entries
+bypass the wait order. Release and loss of forwarding eligibility
+remove waiting segments.

@@ -125,8 +125,21 @@ bool Dispatcher::txFrameAllowed(uint32_t airtime) const {
 void Dispatcher::waitForTxBudget(uint32_t needed_ms) {
   const uint32_t duty = effectiveDutyPermille();
   const uint64_t delay = (uint64_t(needed_ms) * 1000U + duty - 1U) / duty;
-  notifyTxQueued(delay < INT32_MAX ? uint32_t(delay) + 1U : INT32_MAX);
+  const uint32_t wait = delay < INT32_MAX ? uint32_t(delay) + 1U : INT32_MAX;
+#if defined(CONFIG_ZEPHCORE_AX25_LINK)
+  tx_budget_resume = futureMillis(wait);
+  tx_budget_hold = true;
+#endif
+  notifyTxQueued(wait);
 }
+
+#if defined(CONFIG_ZEPHCORE_AX25_LINK)
+bool Dispatcher::txAirtimeHeld() const {
+  const uint32_t now = _ms->getMillis();
+  return (regional_tx_hold && (int32_t)(regional_tx_resume - now) > 0) ||
+      (tx_budget_hold && (int32_t)(tx_budget_resume - now) > 0);
+}
+#endif
 
 // ZEPHCORE: no calcRxDelay() (see top of file).
 
@@ -562,6 +575,9 @@ void Dispatcher::noteTxAttempt(const Packet* pkt, const char* outcome, uint32_t 
 
 void Dispatcher::checkSend() {
   uint32_t now = (uint32_t)_ms->getMillis();
+#if defined(CONFIG_ZEPHCORE_AX25_LINK)
+  tx_budget_hold = false;
+#endif
   // ZEPHCORE: a hold ends when its time is reached, on any pass, so the stamp
   // never ages into the wrong half of the 32-bit clock (LLD 02 §22).
   if (tx_hold && (int32_t)(next_tx_time - now) <= 0) tx_hold = false;

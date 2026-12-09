@@ -815,7 +815,9 @@ template<unsigned I> bool cancel(uint8_t, bool queuedOnly) {
 template<unsigned I> void receive(const ax25_frame &frame) { nodes[I]->link.receive(frame, nodes[I]->clock.now); }
 
 Ax25TestNode::Ax25TestNode(unsigned id, ax25_address address)
-	: link(txPool, id ? enqueue<1> : enqueue<0>, id ? cancel<1> : cancel<0>)
+	: link(txPool, id ? enqueue<1> : enqueue<0>, id ? cancel<1> : cancel<0>, 0,
+	       id ? +[] { return nodes[1]->dispatcher.txAirtimeHeld(); }
+		  : +[] { return nodes[0]->dispatcher.txAirtimeHeld(); })
 {
 	nodes[id] = this;
 	dispatcher.window = 3600000;
@@ -1093,8 +1095,10 @@ TEST(review_ax25_completion_after_cancel, "REVIEW-AX25-21-30-001", "Old completi
 	openReviewEndpoint(node);
 }
 
-TEST(review_ax25_airtime_admission, "REVIEW-AX25-21-30-002", "Pacing alone defers radio TX, while a paced full packet queue discards accepted I data") {
-	for (bool full : {false, true}) {
+TEST(review_ax25_airtime_admission, "REVIEW-AX25-21-30-002", "Accepted I data and recovery survive a paced full packet queue") {
+	for (unsigned scenario = 0; scenario < 3; ++scenario) {
+		const bool full = scenario != 0;
+		const bool recovery = scenario == 2;
 		Ax25TestNode node(0, reviewA);
 		openReviewEndpoint(node);
 		node.dispatcher.tx_band = {902000000, 928000000, 1};
@@ -1113,57 +1117,101 @@ TEST(review_ax25_airtime_admission, "REVIEW-AX25-21-30-002", "Pacing alone defer
 		const auto firstDone = node.clock.now;
 		node.complete();
 		if (full) {
-			// A new MeshCore packet takes the entry the callback's completed
-			// radio packet has just returned to the shared Dispatcher pool.
 			CHECK(node.pool.getFreeCount() == 1);
 			node.dispatcher.sendPacket(node.packet(), 1);
 		}
 		CHECK(!node.radio.active && node.radio.sent.size() == 2);
 		node.clock.now += 1;
-		injectReviewFrame(node, false, AX25_RR, false, false, 1);
-		CHECK(node.link.txOutstanding() == 0 && !node.link.timerRunning());
-		CHECK(node.link.dataAcknowledged() == 1 && node.txPool.used() == 1);
+		if (!recovery) injectReviewFrame(node, false, AX25_RR, false, false, 1);
+		CHECK(node.link.txOutstanding() == unsigned(recovery));
 		CHECK(node.link.waitingForTx() == !full);
-		const auto admissionDeadline = firstDone + Ax25Link::T1Ms;
-		for (node.clock.now = firstDone + Ax25Link::T2Ms; node.clock.now < admissionDeadline;
+		const auto silence = (node.radio.airtime + 1) * 999;
+		const auto resume = firstDone + silence;
+		for (node.clock.now = firstDone + Ax25Link::T2Ms; node.clock.now < resume;
 		     node.clock.now += Ax25Link::T2Ms) {
 			node.dispatcher.loop();
 			node.link.expire(node.clock.now, 0);
-			CHECK(node.radio.sent.size() == 2 && node.link.state() == State::Up && node.txPool.used() == 1);
+			CHECK(node.radio.sent.size() == 2 && node.link.state() == State::Up);
+			CHECK(node.txPool.used() == (recovery ? 2 : 1) && node.link.dataRetries() == 0);
+			if (node.clock.now >= firstDone + Ax25Link::T1Ms) CHECK(!node.link.timerRunning());
 		}
+		node.clock.now = resume - 1;
 		node.dispatcher.loop();
-		node.link.expire(node.clock.now, 0);
 		CHECK(node.radio.sent.size() == 2);
-		const uint32_t resume = firstDone + (node.radio.airtime + 1) * 999;
+		node.clock.now = resume;
+		node.dispatcher.loop();
+		CHECK(node.radio.active && node.radio.sent.size() == 3);
 		if (full) {
-			CHECK(node.link.state() == State::Down && node.link.result() == Ax25Link::Result::TxFailed);
-			CHECK(node.txPool.used() == 0 && node.pool.getOutboundTotal() == 32);
-			node.clock.now = resume;
-			node.dispatcher.loop();
-			CHECK(node.radio.active && node.radio.sent.back().size() == 3);
+			CHECK(node.radio.sent.back().size() == 3);
 			node.clock.now += 100;
 			node.complete();
-			CHECK(node.dispatcher.getNumSentAx25() == 2 && node.pool.getFreeCount() == 1);
-			CHECK(node.link.state() == State::Down && node.txPool.used() == 0);
-		} else {
-			CHECK(node.link.state() == State::Up && node.link.waitingForTx() && node.txPool.used() == 1);
-			node.clock.now = resume - 1;
+			CHECK(node.pool.getFreeCount() == 1);
+			node.clock.now = firstDone + silence + Ax25Link::T2Ms;
+			node.link.expire(node.clock.now, 0);
+			CHECK(node.link.waitingForTx() && !node.link.timerRunning());
+			node.clock.now = resume + 100 + silence;
 			node.dispatcher.loop();
-			CHECK(node.radio.sent.size() == 2);
-			++node.clock.now;
-			node.dispatcher.loop();
-			CHECK(node.radio.active && node.radio.sent.size() == 3);
-			const auto &bytes = node.radio.sent.back();
-			ax25_frame frame{};
-			CHECK(ax25_decode(bytes.data(), bytes.size(), &frame) == AX25_OK);
-			CHECK(frame.control.type == AX25_I && frame.control.send_sequence == 1);
-			CHECK(frame.information_length == sizeof(second) && !memcmp(frame.information, second, sizeof(second)));
-			node.clock.now += 100;
-			node.complete();
-			injectReviewFrame(node, false, AX25_RR, false, false, 2);
-			CHECK(node.link.state() == State::Up && node.link.dataAcknowledged() == 2 && node.txPool.used() == 0);
 		}
+		if (recovery) {
+			CHECK(lastReviewTx(node).type == AX25_RR && lastReviewTx(node).poll_final);
+			CHECK(node.link.dataRetries() == 1 && !node.link.timerRunning());
+			node.clock.now += 100;
+			node.complete();
+			CHECK(node.link.timerRunning());
+			injectReviewFrame(node, false, AX25_RR, false, true, 1);
+			CHECK(node.link.waitingForTx() && node.link.dataAcknowledged() == 1);
+			node.clock.now += silence;
+			node.dispatcher.loop();
+		}
+		CHECK(node.radio.active);
+		const auto &bytes = node.radio.sent.back();
+		ax25_frame frame{};
+		CHECK(ax25_decode(bytes.data(), bytes.size(), &frame) == AX25_OK);
+		CHECK(frame.control.type == AX25_I && frame.control.send_sequence == 1);
+		CHECK(frame.information_length == sizeof(second) && !memcmp(frame.information, second, sizeof(second)));
+		node.clock.now += 100;
+		node.complete();
+		injectReviewFrame(node, false, AX25_RR, false, false, 2);
+		CHECK(node.link.state() == State::Up && node.link.dataAcknowledged() == 2 && node.txPool.used() == 0);
+		while (node.pool.getOutboundTotal()) node.dispatcher.releasePacket(node.pool.removeOutboundByIdx(0));
+		CHECK(node.pool.getFreeCount() == 32);
 	}
+
+	// A Final for the first poll can arrive while a further poll still waits
+	// for local admission. Its replay takes priority over that obsolete poll.
+	Ax25TestNode late(0, reviewA);
+	openReviewEndpoint(late);
+	CHECK(late.link.sendData(reviewData, sizeof(reviewData)));
+	late.dispatcher.loop();
+	late.clock.now += 100;
+	late.complete();
+	late.dispatcher.tx_band = {902000000, 928000000, 1};
+	late.clock.now += Ax25Link::T1Ms;
+	late.link.expire(late.clock.now, 0);
+	late.dispatcher.loop();
+	CHECK(lastReviewTx(late).type == AX25_RR && lastReviewTx(late).poll_final);
+	while (late.pool.getFreeCount()) late.dispatcher.sendPacket(late.packet(), 1);
+	late.clock.now += 100;
+	late.complete();
+	late.dispatcher.sendPacket(late.packet(), 1);
+	const auto pollDone = late.clock.now;
+	late.clock.now += Ax25Link::T1Ms;
+	late.link.expire(late.clock.now, 0);
+	CHECK(!late.link.waitingForTx() && late.link.dataRetries() == 1);
+	++late.clock.now;
+	injectReviewFrame(late, false, AX25_RR, false, true);
+	late.dispatcher.releasePacket(late.pool.removeOutboundByIdx(0));
+	late.clock.now = pollDone + Ax25Link::T1Ms + Ax25Link::T2Ms;
+	late.link.expire(late.clock.now, 0);
+	CHECK(late.link.waitingForTx() && late.link.dataRetries() == 1);
+	late.clock.now = pollDone + (late.radio.airtime + 1) * 999;
+	late.dispatcher.loop();
+	CHECK(late.radio.active && lastReviewTx(late).type == AX25_I && lastReviewTx(late).send_sequence == 0);
+	late.clock.now += 100;
+	late.complete();
+	injectReviewFrame(late, false, AX25_RR, false, false, 1);
+	CHECK(late.link.dataRepeated() == 1 && late.link.dataAcknowledged() == 1 && late.txPool.used() == 0);
+	while (late.pool.getOutboundTotal()) late.dispatcher.releasePacket(late.pool.removeOutboundByIdx(0));
 }
 
 namespace {
@@ -1192,6 +1240,7 @@ struct ReviewRelayNode : Fixture {
 			current->dispatcher.cancelAx25LinkTx(false, AX25_DIGI_REPLY_BASE + segment);
 			current->dispatcher.cancelAx25LinkTx(false, AX25_DIGI_REPLY_BASE + segment + 1);
 		},
+		[] { return current->dispatcher.txAirtimeHeld(); },
 	};
 	ReviewRelayNode()
 	{

@@ -6,6 +6,10 @@ Dispatcher-Implementierung. Die integrierten Fälle verwenden eine
 monotone Testuhr und einen simulierten Funkadapter. Die Aussagen
 beziehen sich auf diese Ereignisfolgen und die geprüften Schnittstellen.
 
+Die hier beschriebenen Testresultate stammen vom Review-Stand.
+Die Abnahme nach der Korrektur steht im
+[Review-Fix-Bericht](ZINKPACKET_REVIEW_FIX_21_30.md).
+
 | Prüfpunkt | Ergebnis |
 | --- | --- |
 | Verspäteter TX-Abschluss nach Cancel, Reset und Slot-Wiederverwendung | Fehler im geprüften Dispatcher-Pfad nicht reproduziert. |
