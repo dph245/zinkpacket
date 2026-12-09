@@ -286,7 +286,7 @@ config ZEPHCORE_AX25_KISS_TCP_PORT
 
 config ZEPHCORE_AX25_LINK
 	bool "On-device AX.25 modulo-8 link establishment"
-	depends on ZEPHCORE_AX25_KISS || ZEPHCORE_AX25_KISS_TCP
+	depends on ZEPHCORE_AX25_KISS || ZEPHCORE_AX25_KISS_TCP || ZEPHCORE_HYBRID_REPEATER
 	default y
 	help
 	  A single direct AX.25 link, enabled locally at runtime.
@@ -294,7 +294,7 @@ config ZEPHCORE_AX25_LINK
 
 config ZEPHCORE_WA8DED
 	bool "Selectable WA8DED host mode on the AX.25 UART"
-	depends on ZEPHCORE_AX25_KISS_BLE && ZEPHCORE_AX25_LINK
+	depends on ZEPHCORE_AX25_LINK && (ZEPHCORE_AX25_KISS_BLE || ZEPHCORE_HYBRID_REPEATER)
 	default y
 	help
 	  Select WA8DED on the existing AX.25 UART through the local
@@ -320,6 +320,14 @@ config ZEPHCORE_REPEATER_UPLINK
 	  Adds observer-style WiFi station and MQTT packet publishing to
 	  repeater builds. Configuration is stored in LittleFS and applied
 	  on reboot.
+
+config ZEPHCORE_HYBRID_REPEATER
+	bool "Repeater with dual MQTT uplink and AX.25 host UART"
+	depends on ZEPHCORE_REPEATER_UPLINK && MQTT_LIB && UART_INTERRUPT_DRIVEN
+	depends on !UART_CONSOLE && !LOG && !PRINTK
+	help
+	  Add two independent MQTT sessions and the AX.25 KISS/WA8DED host
+	  to the repeater's single radio dispatcher.
 
 config ZEPHCORE_MAX_CLIENTS
 	int "Maximum ACL clients"

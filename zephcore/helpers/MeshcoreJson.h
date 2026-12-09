@@ -11,10 +11,31 @@
 
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <time.h>
+
+/* Escape a node name for insertion inside an existing JSON string. */
+static inline void meshcore_escape_name(char *out, const char *name)
+{
+	static const char hex[] = "0123456789abcdef";
+	for (const unsigned char *c = (const unsigned char *)name; *c; ++c) {
+		if (*c < 0x20) {
+			*out++ = '\\';
+			*out++ = 'u';
+			*out++ = '0';
+			*out++ = '0';
+			*out++ = hex[*c >> 4];
+			*out++ = hex[*c & 15];
+		} else {
+			if (*c == '\\' || *c == '"') *out++ = '\\';
+			*out++ = (char)*c;
+		}
+	}
+	*out = '\0';
+}
 
 struct MeshcorePacketJson {
 	const char *origin;     /* node name */
@@ -69,6 +90,20 @@ static inline int meshcore_build_packet_json(char *out, size_t out_size,
 		p->origin, p->origin_id, ts_buf, time_buf, date_buf,
 		p->raw_len, p->packet_type, p->route, p->payload_len,
 		p->raw_hex, p->snr, p->rssi, p->score_x1000, p->hash_hex);
+}
+
+static inline int meshcore_build_raw_json(char *out, size_t out_size,
+					  const struct MeshcorePacketJson *p)
+{
+	struct tm tm_now;
+	time_t t = (time_t)p->epoch;
+	gmtime_r(&t, &tm_now);
+	return snprintf(out, out_size,
+		"{\"origin\":\"%s\",\"origin_id\":\"%s\",\"type\":\"RAW\","
+		"\"timestamp\":\"%04d-%02d-%02dT%02d:%02d:%02d.000000+00:00\",\"data\":\"%s\"}",
+		p->origin, p->origin_id,
+		tm_now.tm_year + 1900, tm_now.tm_mon + 1, tm_now.tm_mday,
+		tm_now.tm_hour, tm_now.tm_min, tm_now.tm_sec, p->raw_hex);
 }
 
 struct MeshcoreStatusJson {
@@ -129,6 +164,9 @@ static inline int meshcore_build_status_json(char *out, size_t out_size,
 			"\"tx_air_secs\":%u,"
 			"\"rx_air_secs\":%u,"
 			"\"recv_errors\":%u,"
+#if defined(CONFIG_ZEPHCORE_HYBRID_REPEATER)
+			"\"packets_received\":%u,"
+#endif
 			"\"packets_recv\":%u,"
 			"\"packets_sent\":%u"
 		"}"
@@ -138,5 +176,8 @@ static inline int meshcore_build_status_json(char *out, size_t out_size,
 		s->repeat ? "on" : "off",
 		s->battery_mv, s->uptime_secs, s->debug_flags, s->queue_len,
 		s->noise_floor, s->tx_air_secs, s->rx_air_secs, s->recv_errors,
+#if defined(CONFIG_ZEPHCORE_HYBRID_REPEATER)
+		s->packets_recv,
+#endif
 		s->packets_recv, s->packets_sent);
 }

@@ -63,8 +63,11 @@ public:
 		  Ax25Link::AirtimeHeld held = nullptr)
 		: pairs{{pool, send, cancel, 0, held}, {pool, send, cancel, 2, held},
 			{pool, send, cancel, 4, held}, {pool, send, cancel, 6, held},
+#ifndef CONFIG_ZEPHCORE_HYBRID_REPEATER
 			{pool, send, cancel, 8, held}, {pool, send, cancel, 10, held},
-			{pool, send, cancel, 12, held}, {pool, send, cancel, 14, held}},
+			{pool, send, cancel, 12, held}, {pool, send, cancel, 14, held},
+#endif
+		},
 		  send(send), clearReplies(clearReplies)
 	{}
 

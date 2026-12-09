@@ -28,3 +28,8 @@
 /* BIT(6) free: was MESH_EVENT_RTC_SAVE, until ZephyrRTCClock wrote the hardware RTC itself */
 
 #define MESH_EVENT_ROLE_BASE     7       /* first role-only bit */
+
+#if defined(CONFIG_ZEPHCORE_HYBRID_REPEATER)
+#define MESH_EVENT_AX25_UART    BIT(MESH_EVENT_ROLE_BASE + 2)
+#define MESH_EVENT_AX25_TIMER   BIT(MESH_EVENT_ROLE_BASE + 3)
+#endif

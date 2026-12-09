@@ -1031,3 +1031,45 @@ TEST(review_ax25_pool_priority, "REVIEW-AX25-21-30-003", "One free shared credit
 		CHECK(f.bank[0].down().txBuffered() == 4 && f.bank[1].down().txBuffered() == 4);
 	}
 }
+
+#ifdef CONFIG_ZEPHCORE_HYBRID_REPEATER
+TEST(ax25_hybrid_pool_pressure, "UNIT-AX25-SEGMENT-029", "A hybrid relay keeps its reserved entry when local links fill the shared pool") {
+	DigiBankFixture f;
+	const auto enqueue = +[](uint8_t, const ax25_frame &, bool, uint32_t) { return true; };
+	const auto cancel = +[](uint8_t, bool) { return true; };
+	Ax25Link locals[]{{f.txPool, enqueue, cancel}, {f.txPool, enqueue, cancel},
+			 {f.txPool, enqueue, cancel}, {f.txPool, enqueue, cancel}};
+	auto setup = incoming(AX25_SABM, true, true);
+	setup.address_count = 2;
+	for (auto &local : locals) {
+		CHECK(local.configure(target));
+		local.receive(setup, 0);
+		local.txComplete(true, 1);
+		local.setMaxFrame(7);
+		for (unsigned i = 0; i < 4; ++i) CHECK(local.sendData(payload, sizeof(payload)));
+	}
+	CHECK(f.txPool.used() == 16 && f.txPool.sharedUsed() == 12);
+	CHECK(!locals[0].sendData(payload, sizeof(payload)));
+
+	f.bank.setMaxFrame(7);
+	f.connect(0, 2, 2);
+	f.receive(AX25_I, 2, true, true, 6);
+	f.bank.txComplete(1, true, 7);
+	auto held = incoming(AX25_I, true, true, false);
+	held.control.send_sequence = 1;
+	CHECK(f.bank.receive(held, relay, false, 8));
+	const auto &pair = f.bank[0];
+	CHECK(pair.up().hasRxData() && pair.down().txOutstanding() == 1);
+	f.bank.expire(8 + Ax25Link::T2Ms);
+	CHECK(f.sent.back().frame.control.type == AX25_RNR);
+
+	locals[0].txComplete(true, 1010);
+	auto ack = incoming(AX25_RR, true, false, false);
+	ack.address_count = 2;
+	ack.control.receive_sequence = 1;
+	locals[0].receive(ack, 1011);
+	f.bank.expire(8 + 2 * Ax25Link::T2Ms);
+	CHECK(!pair.up().hasRxData() && pair.down().txBuffered() == 2);
+	CHECK(f.txPool.sharedUsed() == 12);
+}
+#endif

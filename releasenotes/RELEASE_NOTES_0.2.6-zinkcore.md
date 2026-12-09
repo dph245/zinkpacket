@@ -25,3 +25,10 @@
 The M1 downloads are accompanied by a `LICENSES.txt` file for the fonts
 and Unicode data. Keep it with the firmware when redistributing the
 images. The release also includes SHA-256 checksums for the attachments.
+
+## ZInkPacket Heltec V3 Hybrid
+
+The separate Heltec V3 Hybrid image adds two independent MQTT broker slots to a MeshCore
+repeater with AX.25 transparent and intelligent digipeating. The node reports packet and status
+messages on the OnAir-compatible observer topics. Its CP2102 port can be handed from the local CLI
+to KISS or WA8DED. See the [profile guide](../docs/HELTEC_V3_HYBRID.md).

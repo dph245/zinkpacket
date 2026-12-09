@@ -92,7 +92,13 @@ static const struct gpio_dt_spec led1 = GPIO_DT_SPEC_GET(LED1_NODE, gpios);
 /* Event bits: the shared ones are in mesh_events.h. */
 #define MESH_EVENT_INIT_ADVERT   BIT(MESH_EVENT_ROLE_BASE)      /* Deferred boot advert — send on main thread */
 #define MESH_EVENT_WAKE          BIT(MESH_EVENT_ROLE_BASE + 1)  /* Off-main state set; run loop() promptly */
-#define MESH_EVENT_ALL           (MESH_EVENT_LORA_RX | MESH_EVENT_LORA_TX_DONE | MESH_EVENT_CLI_RX | MESH_EVENT_MAINTENANCE | MESH_EVENT_GPS_ACTION | MESH_EVENT_TX_DRAIN | MESH_EVENT_INIT_ADVERT | MESH_EVENT_WAKE)
+#define MESH_EVENT_SERVER           (MESH_EVENT_LORA_RX | MESH_EVENT_LORA_TX_DONE | MESH_EVENT_CLI_RX | MESH_EVENT_MAINTENANCE | MESH_EVENT_GPS_ACTION | MESH_EVENT_TX_DRAIN | MESH_EVENT_INIT_ADVERT | MESH_EVENT_WAKE)
+#if IS_ENABLED(CONFIG_ZEPHCORE_HYBRID_REPEATER)
+#define MESH_EVENT_ALL (MESH_EVENT_SERVER | MESH_EVENT_AX25_UART | MESH_EVENT_AX25_TIMER)
+#else
+#define MESH_EVENT_ALL MESH_EVENT_SERVER
+#endif
+
 
 /* Maintenance is deadline-driven: after every pass a one-shot is armed for the
  * mesh's soonest deadline. MAINTENANCE_BACKSTOP_MS caps the wait,
@@ -254,7 +260,7 @@ static bool cli_rx_bytes(void)
 			cli_line_buf[cli_line_idx] = '\0';
 
 			/* Debug: log received command */
-			if (cli_line_idx > 0) {
+			if (cli_line_idx > 0 && !IS_ENABLED(CONFIG_ZEPHCORE_HYBRID_REPEATER)) {
 				LOG_INF("CLI cmd len=%d: %.40s%s", cli_line_idx,
 					cli_line_buf, cli_line_idx > 40 ? "..." : "");
 			}
@@ -276,7 +282,7 @@ static bool cli_rx_bytes(void)
 			if (cli_line_idx > 0) {
 				cli_echo_resume();
 				cli_line_idx--;
-				if (usb_dev) {
+				if (usb_dev && !IS_ENABLED(CONFIG_ZEPHCORE_HYBRID_REPEATER)) {
 					uart_poll_out(usb_dev, '\b');
 					uart_poll_out(usb_dev, ' ');
 					uart_poll_out(usb_dev, '\b');
@@ -285,7 +291,7 @@ static bool cli_rx_bytes(void)
 		} else if (cli_line_idx < sizeof(cli_line_buf) - 1) {
 			/* Echo character back (like Arduino) */
 			cli_echo_resume();
-			if (usb_dev) {
+			if (usb_dev && !IS_ENABLED(CONFIG_ZEPHCORE_HYBRID_REPEATER)) {
 				uart_poll_out(usb_dev, byte);
 			}
 			cli_line_buf[cli_line_idx++] = (char)byte;
@@ -305,7 +311,25 @@ static void process_cli_commands(void)
 	while (server_role && k_msgq_get(&cli_cmd_queue, &c, K_NO_WAIT) == 0) {
 		cli_reply_buf[0] = '\0';
 		cli_print("\r\n");
-		server_role->handle_command(c.buf, cli_reply_buf);
+#if IS_ENABLED(CONFIG_ZEPHCORE_HYBRID_REPEATER)
+		if (strcmp(c.buf, "start ax25") == 0) {
+			uart_irq_rx_disable(usb_dev);
+			ring_buf_reset(&usb_ring_buf);
+			uint8_t discarded;
+			for (unsigned i = 0; i < USB_RING_BUF_SIZE && uart_poll_in(usb_dev, &discarded) == 0; ++i) {}
+			if (hybrid_start_ax25(usb_dev)) {
+				cli_print("  -> OK - AX25 host active\r\n");
+				usb_dev = nullptr;
+				return;
+			}
+			atomic_clear(&cli_rx_paused);
+			uart_irq_rx_enable(usb_dev);
+			strcpy(cli_reply_buf, "Error: AX25 busy or KISS conflicts with ax25.local");
+		} else
+#endif
+		{
+			server_role->handle_command(c.buf, cli_reply_buf);
+		}
 		refresh_ui_radio_state();
 		if (cli_reply_buf[0] != '\0') {
 			cli_print("  -> ");
@@ -548,14 +572,27 @@ static void server_event_loop(void)
 	cli_print(server_role->name);
 	cli_print(" ===\r\n");
 
+#if IS_ENABLED(CONFIG_ZEPHCORE_HYBRID_REPEATER)
+	hybrid_ax25_init(&mesh_events);
+#endif
 	/* Arm the first maintenance wake; every pass below re-arms it. */
 	arm_maintenance_wake();
 
 	for (;;) {
 		/* Wait for any mesh event - blocks until signaled */
+#if IS_ENABLED(CONFIG_ZEPHCORE_HYBRID_REPEATER)
+		uint32_t events = k_event_wait_safe(&mesh_events, MESH_EVENT_ALL, false, K_FOREVER);
+#else
 		uint32_t events = k_event_wait(&mesh_events, MESH_EVENT_ALL, false, K_FOREVER);
 		k_event_clear(&mesh_events, events);
+#endif
 		loopWakeNote(events);
+#if IS_ENABLED(CONFIG_ZEPHCORE_HYBRID_REPEATER)
+		hybrid_ax25_event(events);
+		if (events & (MESH_EVENT_AX25_UART | MESH_EVENT_AX25_TIMER)) {
+			events |= MESH_EVENT_WAKE;
+		}
+#endif
 
 		/* GPS state transitions must run on main thread (GNSS driver
 		 * modem_chat blocks on system work queue semaphore). */

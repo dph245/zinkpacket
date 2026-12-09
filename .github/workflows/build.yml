@@ -282,6 +282,7 @@ jobs:
     - name: compile-only roles
       run: |
         west build -b xiao_esp32c3 zephcore --pristine -- -DEXTRA_CONF_FILE="boards/common/kiss_modem.conf"
+        west build -b heltec_wifi_lora32_v3/esp32s3/procpu zephcore --sysbuild --pristine -- -DEXTRA_CONF_FILE="boards/common/repeater.conf;boards/common/repeater_uplink.conf;boards/esp32/heltec_wifi_lora32_v3/hybrid_repeater.conf"
         west build -b heltec_wifi_lora32_v3/esp32s3/procpu zephcore --sysbuild --pristine -- -DEXTRA_CONF_FILE="boards/esp32/heltec_wifi_lora32_v3/ax25_kiss_tcp.conf"
         west build -b heltec_wifi_lora32_v3/esp32s3/procpu zephcore --sysbuild --pristine -- \
           '-DEXTRA_CONF_FILE=boards/esp32/heltec_wifi_lora32_v3/ax25_kiss.conf;boards/common/no_wifi_companion.conf' \

@@ -24,6 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if !IS_ENABLED(CONFIG_ZEPHCORE_HYBRID_REPEATER)
 bool RepeaterMesh::saveUplinkCreds()
 {
 	if (!_store) return false;
@@ -117,10 +118,81 @@ bool RepeaterMesh::handleUplinkCommand(const char *command, char *reply)
 	return false;
 }
 
+#else
+#include "HybridMqttConfig.h"
+
+void RepeaterMesh::startHybridBrokers(void (*connect_cb)())
+{
+	for (unsigned slot = 0; slot < ARRAY_SIZE(_uplink_brokers); ++slot) {
+		const auto &cfg = _prefs.hybrid_mqtt.brokers[slot];
+		if (!cfg.enabled || !cfg.host[0] || !cfg.port ||
+		    !validMqttIata(cfg.iata)) continue;
+
+		auto &creds = _uplink_brokers[slot];
+		strcpy(creds.mqtt_host, cfg.host);
+		strcpy(creds.mqtt_user, cfg.user);
+		strcpy(creds.mqtt_password, cfg.password);
+		creds.mqtt_port = cfg.port;
+		creds.mqtt_tls = cfg.tls;
+
+		char prefix[88], status[96], packets[96], raw[96], client_id[32];
+		snprintf(prefix, sizeof(prefix), "meshcore/%s/%s", cfg.iata, _uplink_pubkey_hex);
+		snprintf(status, sizeof(status), "%s/status", prefix);
+		snprintf(packets, sizeof(packets), "%s/packets", prefix);
+		snprintf(raw, sizeof(raw), "%s/raw", prefix);
+		snprintf(client_id, sizeof(client_id), "zc-%.16s-%u", _uplink_pubkey_hex, slot + 1);
+		mqtt_publisher_start_slot(slot, &creds, client_id, status, packets,
+					  cfg.raw ? raw : "", connect_cb);
+	}
+}
+
+bool RepeaterMesh::isUplinkEnabled() const
+{
+	return mqtt_publisher_slot_connected(0) || mqtt_publisher_slot_connected(1);
+}
+
+bool RepeaterMesh::handleUplinkCommand(const char *command, char *reply)
+{
+	if (strcmp(command, "get mqtt.status") == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "> wifi=%s slot1=%s drops1=%u slot2=%s drops2=%u reboot=%s",
+			 zc_wifi_station_is_connected() ? "up" : "down",
+			 mqtt_publisher_slot_connected(0) ? "up" : "down",
+			 mqtt_publisher_slot_dropped(0),
+			 mqtt_publisher_slot_connected(1) ? "up" : "down",
+			 mqtt_publisher_slot_dropped(1), _uplink_reboot_required ? "yes" : "no");
+		return true;
+	}
+
+	const bool get = strncmp(command, "get ", 4) == 0;
+	if (!get && strncmp(command, "set ", 4) != 0) return false;
+	const char *key = command + 4;
+	if (get) return describeHybridMqtt(_prefs.hybrid_mqtt, key, reply, CLI_REPLY_SIZE);
+	auto candidate = _prefs;
+	const auto result = setHybridMqtt(candidate.hybrid_mqtt, key);
+	if (result == HybridMqttResult::Unknown) return false;
+	if (result == HybridMqttResult::Invalid) {
+		strcpy(reply, "Error: invalid MQTT/WiFi setting");
+		return true;
+	}
+	if (!_store || !_store->savePrefs(candidate)) {
+		strcpy(reply, "Error: save failed");
+		return true;
+	}
+	_prefs = candidate;
+	_uplink_reboot_required = true;
+	strcpy(reply, "OK - reboot to apply");
+	return true;
+}
+#endif
+
 void RepeaterMesh::publishUplinkPacket(mesh::Packet *pkt)
 {
+#if IS_ENABLED(CONFIG_ZEPHCORE_HYBRID_REPEATER)
+	if (!isUplinkEnabled()) return;
+#else
 	if (!isUplinkEnabled() || !mqtt_publisher_is_connected()) return;
 	if (_uplink_packets_topic[0] == '\0') return;
+#endif
 
 	char raw_hex[MAX_TRANS_UNIT * 2 + 1];
 	mesh::Utils::toHex(raw_hex, _uplink_last_raw, _uplink_last_raw_len);
@@ -134,10 +206,16 @@ void RepeaterMesh::publishUplinkPacket(mesh::Packet *pkt)
 
 	uint32_t now_epoch = getRTCClock()->getCurrentTime();
 
+#if IS_ENABLED(CONFIG_ZEPHCORE_HYBRID_REPEATER)
+	char origin[sizeof(_prefs.node_name) * 6];
+	meshcore_escape_name(origin, _prefs.node_name);
+#else
+	const char *origin = _prefs.node_name;
+#endif
 	size_t json_cap;
 	char *json_buf = mqtt_publisher_stage(&json_cap);
 	struct MeshcorePacketJson pj = {
-		_prefs.node_name,
+		origin,
 		_uplink_pubkey_hex,
 		now_epoch,
 		_uplink_last_raw_len,
@@ -156,6 +234,14 @@ void RepeaterMesh::publishUplinkPacket(mesh::Packet *pkt)
 		return;
 	}
 	mqtt_publisher_commit(MQTT_PUB_TOPIC_PACKETS, json_len);
+#if IS_ENABLED(CONFIG_ZEPHCORE_HYBRID_REPEATER)
+	if (mqtt_publisher_captures(MQTT_PUB_TOPIC_RAW)) {
+		json_len = meshcore_build_raw_json(json_buf, json_cap, &pj);
+		if (json_len > 0 && json_len < (int)json_cap) {
+			mqtt_publisher_commit(MQTT_PUB_TOPIC_RAW, json_len);
+		}
+	}
+#endif
 }
 
 void RepeaterMesh::publishUplinkStatus(const char *status)
@@ -163,8 +249,12 @@ void RepeaterMesh::publishUplinkStatus(const char *status)
 	/* The connected gate matters here: without it the 300 s status timer
 	 * fills the publish queue with stale "online" messages while WiFi or the
 	 * broker is down, and they all flush with old timestamps on reconnect. */
+#if IS_ENABLED(CONFIG_ZEPHCORE_HYBRID_REPEATER)
+	if (!isUplinkEnabled()) return;
+#else
 	if (!isUplinkEnabled() || !mqtt_publisher_is_connected()) return;
 	if (_uplink_status_topic[0] == '\0') return;
+#endif
 
 	auto& radio_driver = *static_cast<mesh::LoRaRadio *>(_radio);
 	uint32_t now_epoch = getRTCClock()->getCurrentTime();
@@ -174,12 +264,18 @@ void RepeaterMesh::publishUplinkStatus(const char *status)
 		 (double)_prefs.freq, (double)_prefs.bw,
 		 (unsigned)_prefs.sf, (unsigned)_prefs.cr);
 
+#if IS_ENABLED(CONFIG_ZEPHCORE_HYBRID_REPEATER)
+	char origin[sizeof(_prefs.node_name) * 6];
+	meshcore_escape_name(origin, _prefs.node_name);
+#else
+	const char *origin = _prefs.node_name;
+#endif
 	size_t json_cap;
 	char *json_buf = mqtt_publisher_stage(&json_cap);
 	struct MeshcoreStatusJson sj = {
 		status,
 		now_epoch,
-		_prefs.node_name,
+		origin,
 		_uplink_pubkey_hex,
 		radio_buf,
 #ifdef CONFIG_ZEPHCORE_BOARD_NAME

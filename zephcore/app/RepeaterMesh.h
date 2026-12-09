@@ -162,11 +162,15 @@ class RepeaterMesh : public mesh::Mesh, public CommonCLICallbacks {
   // ZEPHCORE: mesh time sync and the MQTT uplink.
   MeshTimeSync& _timesync;
 #if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_UPLINK)
+#if IS_ENABLED(CONFIG_ZEPHCORE_HYBRID_REPEATER)
+  ObserverCreds _uplink_brokers[2]{};
+#else
   ObserverCreds _uplink_creds;
-  bool _uplink_reboot_required;
-  char _uplink_pubkey_hex[PUB_KEY_SIZE * 2 + 1];
   char _uplink_packets_topic[160];
   char _uplink_status_topic[160];
+#endif
+  bool _uplink_reboot_required;
+  char _uplink_pubkey_hex[PUB_KEY_SIZE * 2 + 1];
   float _uplink_last_score;
   float _uplink_last_rssi;
   uint8_t _uplink_last_raw[MAX_TRANS_UNIT];
@@ -283,6 +287,10 @@ protected:
 #if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_UPLINK)
   // ZEPHCORE: MQTT uplink (app/RepeaterUplink.cpp).
   bool handleUplinkCommand(const char *command, char *reply);
+#if IS_ENABLED(CONFIG_ZEPHCORE_HYBRID_REPEATER)
+  bool isUplinkEnabled() const;
+  void startHybridBrokers(void (*connect_cb)());
+#else
   void markUplinkRebootRequired() { _uplink_reboot_required = true; }
   bool isUplinkEnabled() const { return (_uplink_creds._reserved[0] & 0x01) != 0; }
   void setUplinkEnabled(bool en) {
@@ -293,6 +301,7 @@ protected:
     }
   }
   bool saveUplinkCreds();
+#endif
   void publishUplinkPacket(mesh::Packet *pkt);
   void publishUplinkStatus(const char *status);
 #endif
