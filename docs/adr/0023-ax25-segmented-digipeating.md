@@ -104,8 +104,11 @@ window. DISC answers keep their existing T1 window.
 An established pair starts an idle timer when both segments are ready.
 An accepted new I frame or an acknowledgement progressing the transmit
 window refreshes it. With pending data, the end of peer busy also
-refreshes it. Retries and polls without progress leave the timer alone.
-A buffered pair gets at least one full T1/N2 retry window.
-Expiry clears pending supervisory replies, closes both segments with
-DISC and frees the slot through the existing release path. The default
+refreshes it. Retries and polls without progress leave the timestamp
+alone. Buffered data, pending transmissions and recovery polls defer
+idle expiry. This includes RNR while data are pending. Once recovery has
+completed, the existing timestamp determines when the quiet pair expires.
+A terminal data failure starts the existing release path.
+Idle expiry clears pending supervisory replies, closes both segments
+with DISC and frees the slot through the existing release path. The default
 runtime threshold is ten minutes and can be changed or disabled locally.

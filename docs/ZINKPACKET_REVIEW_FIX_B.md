@@ -35,6 +35,8 @@ Wiederholungen, RR-Abfragen und RNR ohne Fortschritt halten den Slot
 allein nicht besetzt. Bei ausstehenden Daten gilt zusätzlich eine
 Mindestfrist von 30 Sekunden ab dem letzten Fortschritt, damit eine
 kurze Einstellung die reguläre Link-Recovery nicht vorzeitig beendet.
+Review-Fix C ersetzt diese Mindestfrist durch die Prüfung der laufenden
+Daten-Recovery. [Review-Fix C](ZINKPACKET_REVIEW_FIX_C.md)
 
 `get ax25.digi.idle` zeigt die Einstellung an.
 `set ax25.digi.idle SECONDS` stellt sie bis zum Neustart ein,
