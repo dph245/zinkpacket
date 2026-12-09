@@ -1162,12 +1162,15 @@ RepeaterMesh::RepeaterMesh(mesh::MainBoard& board, mesh::Radio& radio, mesh::Mil
    * every role, and a default listed only at one call site is invisible to
    * the others (the companion never got it). */
 #if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_UPLINK) && IS_ENABLED(CONFIG_MQTT_LIB)
+  // ZEPHCORE: only the legacy single broker uses the obs_creds binary.
+#if !IS_ENABLED(CONFIG_ZEPHCORE_HYBRID_REPEATER)
   memset(&_uplink_creds, 0, sizeof(_uplink_creds));
   observer_creds_init(&_uplink_creds);
-  _uplink_reboot_required = false;
-  memset(_uplink_pubkey_hex, 0, sizeof(_uplink_pubkey_hex));
   memset(_uplink_packets_topic, 0, sizeof(_uplink_packets_topic));
   memset(_uplink_status_topic, 0, sizeof(_uplink_status_topic));
+#endif
+  _uplink_reboot_required = false;
+  memset(_uplink_pubkey_hex, 0, sizeof(_uplink_pubkey_hex));
   _uplink_last_score = 0.0f;
   _uplink_last_rssi = 0.0f;
   _uplink_last_raw_len = 0;
@@ -1217,9 +1220,33 @@ void RepeaterMesh::begin(RepeaterDataStore* store) {
   LOG_INF("RepeaterMesh started: %s (freq=%.2f bw=%.0f sf=%d cr=%d)",
     _prefs.node_name, (double)_prefs.freq, (double)_prefs.bw, _prefs.sf, _prefs.cr);
 #if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_UPLINK) && IS_ENABLED(CONFIG_MQTT_LIB)
-  observer_creds_load(&_uplink_creds, _store->getBasePath());
   mesh::Utils::toHex(_uplink_pubkey_hex, self_id.pub_key, PUB_KEY_SIZE);
   _uplink_pubkey_hex[PUB_KEY_SIZE * 2] = '\0';
+  const auto on_connect = []() {
+        /* Runs on the MQTT publisher thread — DON'T publish here. It would
+         * race the main-thread producer on the publisher's staging buffer
+         * and toggle the battery-ADC regulator off-main. Defer to the main
+         * loop via an atomic flag drained in maintenanceLoop(). */
+        if (s_uplink_mesh) {
+      atomic_set(&s_uplink_mesh->_uplink_connect_pending, 1);
+      /* Wake the main loop so "online" publishes immediately.
+       * Without this the flag waits for whatever deadline fires
+       * next — up to UPLINK_STATUS_INTERVAL_MS (5 min) on an idle
+       * repeater, since maintenance no longer ticks every 5 s. */
+      s_uplink_mesh->notifyWake();
+        }
+  };
+#if IS_ENABLED(CONFIG_ZEPHCORE_HYBRID_REPEATER)
+  if (_prefs.hybrid_mqtt.ssid[0]) {
+    s_uplink_mesh = this;
+    strcpy(_uplink_brokers[0].wifi_ssid, _prefs.hybrid_mqtt.ssid);
+    strcpy(_uplink_brokers[0].wifi_psk, _prefs.hybrid_mqtt.password);
+    zc_wifi_station_start(_uplink_brokers[0].wifi_ssid, _uplink_brokers[0].wifi_psk, uplink_time_sync_cb, true);
+    startHybridBrokers(on_connect);
+    _uplink_next_status_at = futureMillis(UPLINK_STATUS_INTERVAL_MS);
+  }
+#else
+  observer_creds_load(&_uplink_creds, _store->getBasePath());
 
   const char *iata = _uplink_creds.mqtt_iata[0] ? _uplink_creds.mqtt_iata : "XXX";
   snprintf(_uplink_packets_topic, sizeof(_uplink_packets_topic),
@@ -1233,25 +1260,13 @@ void RepeaterMesh::begin(RepeaterDataStore* store) {
               true /* WiFi power save */);
     mqtt_publisher_start(&_uplink_creds, _prefs.node_name,
              _uplink_status_topic, _uplink_packets_topic);
-    mqtt_publisher_set_connect_cb([]() {
-        /* Runs on the MQTT publisher thread — DON'T publish here. It would
-         * race the main-thread producer on the publisher's staging buffer
-         * and toggle the battery-ADC regulator off-main. Defer to the main
-         * loop via an atomic flag drained in maintenanceLoop(). */
-        if (s_uplink_mesh) {
-      atomic_set(&s_uplink_mesh->_uplink_connect_pending, 1);
-      /* Wake the main loop so "online" publishes immediately.
-       * Without this the flag waits for whatever deadline fires
-       * next — up to UPLINK_STATUS_INTERVAL_MS (5 min) on an idle
-       * repeater, since maintenance no longer ticks every 5 s. */
-      s_uplink_mesh->notifyWake();
-        }
-    });
+    mqtt_publisher_set_connect_cb(on_connect);
     _uplink_next_status_at = futureMillis(UPLINK_STATUS_INTERVAL_MS);
     LOG_INF("Repeater uplink active: %s", _uplink_packets_topic);
   } else {
     LOG_INF("Repeater uplink inactive");
   }
+#endif
 #endif
 }
 
@@ -1473,7 +1488,8 @@ void RepeaterMesh::handleCommand(uint32_t sender_timestamp, char* command, char*
   _cli.setReplyHeaderUsed(hdr_used);
 
 #if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_UPLINK) && IS_ENABLED(CONFIG_MQTT_LIB)
-  if (handleUplinkCommand(command, reply)) {
+  if ((!IS_ENABLED(CONFIG_ZEPHCORE_HYBRID_REPEATER) || sender_timestamp == 0) &&
+      handleUplinkCommand(command, reply)) {
     return;
   }
 #endif

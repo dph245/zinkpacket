@@ -54,3 +54,9 @@ extern SimpleMeshTables mesh_tables;
 extern mesh::LoRaRadio lora_radio_b;
 #endif
 #endif
+
+#if defined(CONFIG_ZEPHCORE_HYBRID_REPEATER)
+void hybrid_ax25_init(struct k_event *events);
+bool hybrid_start_ax25(const struct device *dev);
+void hybrid_ax25_event(uint32_t events);
+#endif

@@ -266,3 +266,35 @@ TEST(pjson_ax25_digi, "UNIT-PJSON-011", "An explicit digipeater callsign persist
 	address = {};
 	CHECK(!parse_ax25_address(invalid, invalid + sizeof(invalid) - 1, address));
 }
+
+#ifdef CONFIG_ZEPHCORE_HYBRID_REPEATER
+TEST(pjson_hybrid, "UNIT-PJSON-012", "Hybrid settings round-trip and pre-hybrid prefs keep both brokers disabled") {
+    NodePrefs legacy = defaults();
+    MemStream old("{name:\"Repeater\"}");
+    CHECK(serverPrefsFromJson(legacy, old));
+    CHECK(legacy.hybrid_mqtt.brokers[0].enabled == 0 && legacy.hybrid_mqtt.brokers[0].port == 8883);
+    CHECK(legacy.hybrid_mqtt.brokers[1].enabled == 0 && legacy.hybrid_mqtt.brokers[1].tls == 1);
+
+    NodePrefs prefs = legacy;
+    strcpy(prefs.hybrid_mqtt.ssid, "test network");
+    strcpy(prefs.hybrid_mqtt.brokers[0].host, "one.local");
+    strcpy(prefs.hybrid_mqtt.brokers[1].host, "two.local");
+    strcpy(prefs.hybrid_mqtt.brokers[1].password, "test \"credential\"");
+    prefs.hybrid_mqtt.brokers[0].enabled = 1;
+    prefs.hybrid_mqtt.brokers[1].port = 1884;
+    prefs.hybrid_mqtt.brokers[1].raw = 1;
+    prefs.ax25_digi_intelligent = 1;
+    MemStream persisted;
+    CHECK(serverPrefsToJson(prefs, persisted));
+
+    NodePrefs loaded = defaults();
+    CHECK(serverPrefsFromJson(loaded, persisted));
+    CHECK(std::string(loaded.hybrid_mqtt.ssid) == "test network");
+    CHECK(std::string(loaded.hybrid_mqtt.brokers[0].host) == "one.local");
+    CHECK(std::string(loaded.hybrid_mqtt.brokers[1].host) == "two.local");
+    CHECK(std::string(loaded.hybrid_mqtt.brokers[1].password) == "test \"credential\"");
+    CHECK(loaded.hybrid_mqtt.brokers[0].enabled == 1 && loaded.hybrid_mqtt.brokers[1].enabled == 0);
+    CHECK(loaded.hybrid_mqtt.brokers[1].port == 1884 && loaded.hybrid_mqtt.brokers[1].raw == 1);
+    CHECK(loaded.ax25_digi_intelligent == 1);
+}
+#endif

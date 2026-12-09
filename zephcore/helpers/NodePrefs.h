@@ -110,6 +110,10 @@ static inline bool zcRadioBwValid(float khz)
  * ConfigureSideDetectors limit of 3. */
 #define EXTRA_SF_MAX    3
 
+#ifdef CONFIG_ZEPHCORE_HYBRID_REPEATER
+#include "HybridMqttConfig.h"
+#endif
+
 struct NodePrefs {
 	/* ---- Common fields (both roles) ---- */
 	float airtime_factor;
@@ -259,6 +263,10 @@ struct NodePrefs {
 	uint8_t wifi_enabled;           // 1 = join wifi_ssid when set (upstream default)
 	mesh::TxBand tx_band;           // Optional regional TX limits, JSON only
 	char ax25_digi_call[AX25_ADDRESS_TEXT_SIZE]; // Empty disables UI digipeating
+#ifdef CONFIG_ZEPHCORE_HYBRID_REPEATER
+	HybridMqttPrefs hybrid_mqtt;
+	uint8_t ax25_digi_intelligent;
+#endif
 };
 
 /* Range guards for prefs that came off flash: a blob can be intact and
@@ -460,6 +468,12 @@ static inline void sanitizeNodePrefs(NodePrefs* p) {
 
 static inline void initNodePrefs(NodePrefs* prefs) {
 	memset(prefs, 0, sizeof(NodePrefs));
+#ifdef CONFIG_ZEPHCORE_HYBRID_REPEATER
+	for (auto &broker : prefs->hybrid_mqtt.brokers) {
+		broker.port = 8883;
+		broker.tls = 1;
+	}
+#endif
 	prefs->airtime_factor = 9.0f;  /* Arduino formula: duty% = 100 / (af + 1) → 10% */
 	prefs->node_lat = 0.0;
 	prefs->node_lon = 0.0;

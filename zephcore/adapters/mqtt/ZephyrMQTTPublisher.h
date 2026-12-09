@@ -24,6 +24,10 @@ struct ObserverCreds;
 enum mqtt_pub_topic {
 	MQTT_PUB_TOPIC_STATUS  = 0,
 	MQTT_PUB_TOPIC_PACKETS = 1,
+#if defined(CONFIG_ZEPHCORE_HYBRID_REPEATER)
+	MQTT_PUB_TOPIC_RAW = 2,
+#endif
+	MQTT_PUB_TOPIC_COUNT,
 };
 
 /*
@@ -39,6 +43,16 @@ void mqtt_publisher_start(const struct ObserverCreds *creds,
 			  const char *client_id,
 			  const char *status_topic,
 			  const char *packets_topic);
+
+#if defined(CONFIG_ZEPHCORE_HYBRID_REPEATER)
+void mqtt_publisher_start_slot(unsigned int slot, const struct ObserverCreds *creds,
+			       const char *client_id, const char *status_topic,
+			       const char *packets_topic, const char *raw_topic,
+			       void (*connect_cb)(void));
+bool mqtt_publisher_slot_connected(unsigned int slot);
+bool mqtt_publisher_captures(enum mqtt_pub_topic topic);
+unsigned int mqtt_publisher_slot_dropped(unsigned int slot);
+#endif
 
 /*
  * Zero-copy publish staging (single producer — the mesh main thread ONLY).

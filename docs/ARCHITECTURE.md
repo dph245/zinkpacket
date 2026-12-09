@@ -991,6 +991,11 @@ Autonomous operation features:
 - **Temporary radio params**: `tempradio` command applies freq/bw/sf/cr via `LoRaRadio::setRadioOverride()` (does not mutate `_prefs`); auto-revert timer calls `clearRadioOverride()` to fall back to saved prefs
 - **WiFi+MQTT uplink** (ESP32, `CONFIG_ZEPHCORE_REPEATER_UPLINK`): `RepeaterUplink.cpp` reports packets observer-style while still repeating; configured via `set uplink.*` CLI
 
+- **Heltec V3 Hybrid** (`CONFIG_ZEPHCORE_HYBRID_REPEATER`): The repeater and AX.25 host/digipeater
+  use one dispatcher, radio packet pool, CAD gate and airtime budget. The main thread owns the UART
+  handoff and AX.25 timers. Two MQTT workers each own a broker session and a bounded queue. See the
+  [profile guide](HELTEC_V3_HYBRID.md) for the topic contract and resource limits.
+
 ### 6.3.1 ForwarderMesh
 
 Two radios, one node (ADR 0015). `app/ForwarderMesh.cpp` builds two `ForwarderSide`s, each a `RepeaterMesh` on its

@@ -263,6 +263,28 @@ public:
 	explicit ZcServerJson(NodePrefs *p) : ZcCommonJson(p) {}
 };
 
+#ifdef CONFIG_ZEPHCORE_HYBRID_REPEATER
+class MqttBrokerJson : public ConfigSerializer {
+	MqttBrokerPrefs &_broker;
+
+protected:
+	void structure() override
+	{
+		def("host", _broker.host, sizeof(_broker.host));
+		def("user", _broker.user, sizeof(_broker.user));
+		def("pass", _broker.password, sizeof(_broker.password));
+		def("iata", _broker.iata, sizeof(_broker.iata));
+		def("port", _broker.port);
+		def("en", _broker.enabled);
+		def("tls", _broker.tls);
+		def("raw", _broker.raw);
+	}
+
+public:
+	explicit MqttBrokerJson(MqttBrokerPrefs &broker) : _broker(broker) {}
+};
+#endif
+
 class ServerJson : public ConfigSerializer {
 	NodePrefs *_p;
 	RadioJson _radio;
@@ -271,6 +293,10 @@ class ServerJson : public ConfigSerializer {
 	RoomJson _room;
 	PowerJson _power;
 	ZcServerJson _zc;
+#ifdef CONFIG_ZEPHCORE_HYBRID_REPEATER
+	MqttBrokerJson _mqtt1{_p->hybrid_mqtt.brokers[0]};
+	MqttBrokerJson _mqtt2{_p->hybrid_mqtt.brokers[1]};
+#endif
 
 protected:
 	void structure() override
@@ -289,6 +315,13 @@ protected:
 		def("room", _room);
 		def("power", _power);
 		def("zc", _zc);
+#ifdef CONFIG_ZEPHCORE_HYBRID_REPEATER
+		def("wifi_ssid", _p->hybrid_mqtt.ssid, sizeof(_p->hybrid_mqtt.ssid));
+		def("wifi_pwd", _p->hybrid_mqtt.password, sizeof(_p->hybrid_mqtt.password));
+		def("mqtt1", _mqtt1);
+		def("mqtt2", _mqtt2);
+		def("digi_seg", _p->ax25_digi_intelligent);
+#endif
 	}
 
 public:

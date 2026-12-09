@@ -8,7 +8,11 @@
 // The mesh thread owns the pool and all borrowers.
 class Ax25TxPool {
 public:
+#ifdef CONFIG_ZEPHCORE_HYBRID_REPEATER
+	static constexpr unsigned Capacity = 24;
+#else
 	static constexpr unsigned Capacity = 48;
+#endif
 	static constexpr unsigned SharedCapacity = Capacity - AX25_LINK_CONTEXTS - AX25_DIGI_SEGMENTS;
 	unsigned used() const { return __builtin_popcountll(occupied); }
 	unsigned sharedUsed() const { return shared; }

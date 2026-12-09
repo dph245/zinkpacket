@@ -172,8 +172,11 @@ public:
 	Ax25Links(Ax25TxPool &pool, Ax25Link::Send send, Ax25Link::Cancel cancel, Ax25Link::AirtimeHeld held = nullptr)
 		: links{{pool, send, cancel, 0, held}, {pool, send, cancel, 1, held},
 			{pool, send, cancel, 2, held}, {pool, send, cancel, 3, held},
+#ifndef CONFIG_ZEPHCORE_HYBRID_REPEATER
 			{pool, send, cancel, 4, held}, {pool, send, cancel, 5, held},
-			{pool, send, cancel, 6, held}, {pool, send, cancel, 7, held}} {}
+			{pool, send, cancel, 6, held}, {pool, send, cancel, 7, held},
+#endif
+		} {}
 
 	Ax25Link &operator[](unsigned slot) { return links[slot]; }
 	const ax25_address &localAddress() const { return links[0].localAddress(); }

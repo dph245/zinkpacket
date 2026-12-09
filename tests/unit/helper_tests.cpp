@@ -3,6 +3,7 @@
 #include <ReplyEchoGuard.h>
 #include <battery_curve.h>
 #include <MeshcoreJson.h>
+#include <HybridMqttConfig.h>
 #include <mesh/MeshCore.h>
 #include <algorithm>
 #include <cstring>
@@ -227,4 +228,45 @@ TEST(mqtt_status_json, "UNIT-MQTT-001", "Status JSON carries the counters CoreSc
                               "\"recv_errors\":33,", "\"packets_recv\":44,", "\"packets_sent\":55}",
                               "\"repeat\":\"on\""})
         CHECK(json.find(field) != std::string::npos);
+}
+
+TEST(hybrid_mqtt_broker_config, "UNIT-MQTT-002", "Hybrid broker settings isolate two slots and redact secrets") {
+    HybridMqttPrefs prefs{};
+    using Result = HybridMqttResult;
+    CHECK(setHybridMqtt(prefs, "mqtt1.server localhost") == Result::Changed);
+    CHECK(setHybridMqtt(prefs, "mqtt2.server broker.example") == Result::Changed);
+    CHECK(setHybridMqtt(prefs, "mqtt1.port 65535") == Result::Changed);
+    CHECK(setHybridMqtt(prefs, "mqtt2.port 1883") == Result::Changed);
+    CHECK(setHybridMqtt(prefs, "mqtt1.port 65536") == Result::Invalid);
+    CHECK(setHybridMqtt(prefs, "mqtt1.port 1junk") == Result::Invalid);
+    CHECK(setHybridMqtt(prefs, "mqtt2.iata DUS") == Result::Changed);
+    CHECK(setHybridMqtt(prefs, "mqtt2.iata +/#") == Result::Invalid);
+    CHECK(setHybridMqtt(prefs, "mqtt3.server ignored") == Result::Unknown);
+    CHECK(setHybridMqtt(prefs, "mqtt") == Result::Unknown);
+    CHECK(setHybridMqtt(prefs, "mqtt1.") == Result::Unknown);
+    CHECK(setHybridMqtt(prefs, "mqtt2.preset custom") == Result::Changed);
+    CHECK(setHybridMqtt(prefs, "mqtt2.raw on") == Result::Changed);
+    CHECK(setHybridMqtt(prefs, "mqtt2.password example secret") == Result::Changed);
+    CHECK(prefs.brokers[0].enabled == 0 && prefs.brokers[1].enabled == 1);
+    CHECK(prefs.brokers[0].raw == 0 && prefs.brokers[1].raw == 1);
+    CHECK(prefs.brokers[0].port == 65535 && prefs.brokers[1].port == 1883);
+    CHECK(std::string(prefs.brokers[0].host) == "localhost");
+    CHECK(std::string(prefs.brokers[1].host) == "broker.example");
+    CHECK(std::string(prefs.brokers[1].iata) == "DUS");
+    char reply[64];
+    CHECK(describeHybridMqtt(prefs, "mqtt2.password", reply, sizeof(reply)));
+    CHECK(std::string(reply) == "> (set)");
+    CHECK(setHybridMqtt(prefs, "mqtt2.password") == Result::Changed);
+    CHECK(std::string(prefs.brokers[1].password).empty());
+}
+
+TEST(hybrid_mqtt_raw, "UNIT-MQTT-003", "Observer raw JSON retains the exact MeshCore wire bytes") {
+    char origin[32];
+    meshcore_escape_name(origin, "Lab \"A\"" "\t");
+    MeshcorePacketJson packet{origin, "AB", 0, 2, 5, "F", 0, "1500", 8, -90, 234, "1234"};
+    char out[256];
+    const std::string expected = "{\"origin\":\"Lab \\\"A\\\"\\u0009\",\"origin_id\":\"AB\",\"type\":\"RAW\","
+        "\"timestamp\":\"1970-01-01T00:00:00.000000+00:00\",\"data\":\"1500\"}";
+    CHECK(meshcore_build_raw_json(out, sizeof(out), &packet) == (int)expected.size());
+    CHECK(std::string(out) == expected);
 }
