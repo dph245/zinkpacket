@@ -69,7 +69,8 @@ struct Fixture {
 		feed({27, 'J', 'H', 'O', 'S', 'T', '1', 13});
 		reply({'*'});
 	}
-	void incoming(ax25_frame_type type, bool command, const uint8_t *info = nullptr, size_t length = 0, uint8_t ns = 0, ax25_address source = peer) {
+	void incoming(ax25_frame_type type, bool command, const uint8_t *info = nullptr, size_t length = 0,
+		      uint8_t ns = 0, ax25_address source = peer, uint8_t nr = 0, bool pf = true) {
 		ax25_frame frame{};
 		frame.address_count = 2;
 		frame.addresses[0] = local;
@@ -77,7 +78,8 @@ struct Fixture {
 		frame.addresses[0].address_flag = command;
 		frame.addresses[1].address_flag = !command;
 		frame.control.type = type;
-		frame.control.poll_final = true;
+		frame.control.poll_final = pf;
+		frame.control.receive_sequence = nr;
 		if (type == AX25_I) {
 			frame.control.send_sequence = ns;
 			frame.pid[0] = 0xf0;
@@ -187,6 +189,44 @@ TEST(wa8ded_maxframe, "UNIT-WA8DED-010", "XPacket can request MAXFRAME after con
 	f.reply(2, 2, "TNC BUSY - LINE IGNORED");
 	f.feed({1, 0, 0, 'C'});
 	f.reply({1, 0});
+}
+
+TEST(wa8ded_drain, "UNIT-WA8DED-011", "First D drains accepted data and a second D forces release") {
+	for (auto completion : {AX25_RR, AX25_I, AX25_DISC}) {
+		Fixture f;
+		f.enter();
+		CHECK(f.links.configure(local));
+		f.incoming(AX25_SABM, true);
+		f.link.txComplete(true, 101);
+		f.cmd(1, "G");
+		f.reply(1, 3, "(1) CONNECTED to PEER-2");
+		f.feed({1, 0, 1, 'A', 'B'});
+		f.reply({1, 0});
+		CHECK(f.link.dataPending() && radio[14] == 0x00);
+
+		f.cmd(1, "D");
+		f.reply({1, 0});
+		CHECK(f.link.state() == Ax25Link::State::Up && f.link.dataPending() && radio[14] == 0x00);
+		f.feed({1, 0, 0, 'C'});
+		f.reply(1, 2, "TNC BUSY - LINE IGNORED");
+		if (completion == AX25_DISC) {
+			f.cmd(1, "D");
+			f.reply({1, 0});
+		} else {
+			f.link.txComplete(true, 102);
+			CHECK(f.link.dataPending() && radio[14] == 0x00);
+			f.incoming(AX25_RNR, false, nullptr, 0, 0, peer, 0, false);
+			CHECK(f.link.state() == Ax25Link::State::Up && f.link.dataPending() && radio[14] == 0x00);
+			const uint8_t reverse[] = {'R'};
+			f.incoming(completion, completion == AX25_I, reverse, sizeof(reverse), 0, peer, 1, false);
+		}
+		CHECK(f.link.state() == Ax25Link::State::Disconnecting && !f.link.dataPending() && radio[14] == 0x53);
+		CHECK(f.link.dataReceived() == 0);
+		f.link.txComplete(true, 103);
+		f.incoming(AX25_UA, false);
+		f.cmd(1, "G");
+		f.reply(1, 3, "(1) DISCONNECTED fm PEER-2");
+	}
 }
 
 TEST(wa8ded_data, "UNIT-WA8DED-003", "Binary data remain opaque and one write requires capacity for its whole reply") {
@@ -346,6 +386,8 @@ TEST(wa8ded_independent_channels, "UNIT-WA8DED-009", "Status and connected data 
 	f.cmd(1, "D");
 	f.reply({1, 0});
 	f.links[0].txComplete(true, 100);
+	f.incoming(AX25_RR, false, nullptr, 0, 0, peer, 1, false);
+	f.links[0].txComplete(true, 101);
 	f.incoming(AX25_UA, false);
 	f.cmd(1, "G1");
 	f.reply(1, 3, "(1) DISCONNECTED fm PEER-2");

@@ -258,7 +258,7 @@ void Wa8dedHost::handlePacket(uint32_t now)
 	}
 	case 'D':
 		if (!*arg && channel != 0) {
-			if (link.state() == State::Down || link.disconnect()) message(Ok);
+			if (link.state() == State::Down || link.disconnectAfterData()) message(Ok);
 			else message(Error, "CANNOT DISCONNECT");
 			return;
 		}

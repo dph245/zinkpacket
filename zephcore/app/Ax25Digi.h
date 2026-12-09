@@ -7,11 +7,13 @@
 // Only the radio boundary carries the original full VIA list.
 class Ax25Digi {
 public:
+	using ClearReplies = void (*)(uint8_t);
 	Ax25Digi(Ax25Link::Send send, Ax25Link::Cancel cancel, uint8_t firstSegment = 0)
 		: upstream(send, cancel, firstSegment), downstream(send, cancel, firstSegment + 1)
 	{}
 
-	bool receive(const ax25_frame &frame, const ax25_address &digi, bool extended, uint32_t now);
+	bool receive(const ax25_frame &frame, const ax25_address &digi, bool extended, uint32_t now,
+		     ClearReplies clearReplies = nullptr);
 	void addPath(uint8_t segment, ax25_frame &frame) const;
 	void txComplete(uint8_t segment, bool sent, uint32_t now);
 	void expire(uint32_t now);
@@ -41,7 +43,8 @@ private:
 	Ax25Link upstream, downstream;
 	ax25_address source{}, destination{}, via[AX25_MAX_VIA]{};
 	uint8_t viaCount = 0, split = 0;
-	bool inUse = false, downstreamStarted = false;
+	bool inUse = false, secondStarted = false, restarting = false;
+	Segment initiating = Upstream;
 	Release upstreamRelease, downstreamRelease;
 	bool forwardPending = false;
 	uint32_t forwardAttempted = 0;
@@ -51,7 +54,7 @@ private:
 // The mesh thread owns all routed pairs and the single refusal slot.
 class Ax25Digis {
 public:
-	using ClearReplies = void (*)(uint8_t);
+	using ClearReplies = Ax25Digi::ClearReplies;
 	Ax25Digis(Ax25Link::Send send, Ax25Link::Cancel cancel, ClearReplies clearReplies)
 		: pairs{{send, cancel, 0}, {send, cancel, 2}, {send, cancel, 4}, {send, cancel, 6}},
 		  send(send), clearReplies(clearReplies)

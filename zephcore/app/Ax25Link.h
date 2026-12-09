@@ -22,6 +22,7 @@ public:
 	bool connect(const char *route);
 	size_t maxTxInfo() const;
 	bool disconnect();
+	bool disconnectAfterData();
 	bool sendData(const uint8_t *data, size_t length);
 	bool readData(uint8_t *data, size_t capacity, size_t &length, bool &more, uint32_t now);
 	void receive(const ax25_frame &frame, uint32_t now);
@@ -39,7 +40,7 @@ public:
 	static constexpr uint32_t NoWake = UINT32_MAX;
 	bool dataPending() const { return txPidLength != 0; }
 	bool canSendData() const {
-		return current == State::Up && !waitingForTx() && !pollOutstanding && !dataPending();
+		return current == State::Up && !drainBeforeDisconnect && !waitingForTx() && !pollOutstanding && !dataPending();
 	}
 	bool hasRxData() const { return rxAvailable; }
 	unsigned dataRetries() const { return recoveryCount; }
@@ -73,7 +74,7 @@ private:
 	bool connect(const Route &outgoing);
 	bool disconnect(bool closeSetup, bool deferWhenFull);
 	bool emit(const Route &to, ax25_frame_type type, bool command, bool pf, uint32_t lifetime = 0);
-	void beginAnswer(State state, const ax25_frame &frame, uint32_t now);
+	void beginAnswer(State state, const ax25_frame &frame, uint32_t now, Result result = Result::None);
 	void tryAnswer(uint32_t now);
 	bool answering() const { return current == State::Accepting || current == State::Releasing; }
 	bool sendInformation(const uint8_t *data, size_t length, const uint8_t *pid, uint8_t pidLength);
@@ -109,7 +110,7 @@ private:
 	ax25_frame_type replyType = AX25_RR;
 	uint32_t t2Started = 0, answerStarted = 0;
 	bool answerFinal = false, waitingForAnswerDone = false;
-	bool setupTimedOut = false, releaseAfterFailure = false;
+	bool setupTimedOut = false, releaseAfterFailure = false, drainBeforeDisconnect = false;
 	uint32_t sentData = 0, repeatedData = 0, receivedData = 0, duplicateData = 0;
 	uint8_t txData[MaxInfo], rxData[MaxInfo];
 	uint8_t txPid[2], rxPid[2];

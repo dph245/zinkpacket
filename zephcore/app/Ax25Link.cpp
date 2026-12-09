@@ -127,6 +127,15 @@ bool Ax25Link::disconnect()
 	return disconnect(false, false);
 }
 
+bool Ax25Link::disconnectAfterData()
+{
+	if (current == State::Up && dataPending() && !drainBeforeDisconnect) {
+		drainBeforeDisconnect = true;
+		return true;
+	}
+	return disconnect();
+}
+
 bool Ax25Link::disconnect(bool closeSetup, bool deferWhenFull)
 {
 	if (current != State::Up &&
@@ -155,6 +164,7 @@ void Ax25Link::finish(State state, Result result)
 	releaseAfterFailure = receiveMode != ReceiveMode::Endpoint && current == State::Up &&
 		state == State::Down && (result == Result::Timeout || result == Result::TxFailed);
 	waitingForAnswerDone = false;
+	drainBeforeDisconnect = false;
 	cancelQueued();
 	t1Running = false;
 	replyPending = replyFinal = false;
@@ -419,12 +429,13 @@ void Ax25Link::receive(const ax25_frame &frame, uint32_t now)
 			   (receiveMode != ReceiveMode::Endpoint || (frame.pid_length == 1 && frame.pid[0] == 0xf0 &&
 					    frame.information_length <= MaxInfo))) {
 			acknowledge(nr);
-			receiveInformation(frame, now);
+			if (!drainBeforeDisconnect || dataPending()) receiveInformation(frame, now);
 		} else if ((type == AX25_RR || type == AX25_RNR || type == AX25_REJ) &&
 			   (nr == va || nr == vs) && (command || !pf || pollOutstanding)) {
 			acknowledge(nr);
 			receiveSupervisory(frame.control, command, now);
 		}
+		if (drainBeforeDisconnect && !dataPending()) disconnect();
 		return;
 	}
 
@@ -438,9 +449,9 @@ void Ax25Link::receive(const ax25_frame &frame, uint32_t now)
 	}
 }
 
-void Ax25Link::beginAnswer(State state, const ax25_frame &frame, uint32_t now)
+void Ax25Link::beginAnswer(State state, const ax25_frame &frame, uint32_t now, Result result)
 {
-	finish(state, Result::None);
+	finish(state, result);
 	route = returnRoute(frame);
 	sentAttempts = 0;
 	answerStarted = now;
@@ -457,10 +468,12 @@ void Ax25Link::tryAnswer(uint32_t now)
 			return;
 		}
 		queued = Tx::None;
-		finish(State::Down, current == State::Releasing ? Result::Released : Result::Timeout);
+		finish(State::Down, current == State::Accepting ? Result::Timeout :
+		       lastResult == Result::Refused ? Result::Refused : Result::Released);
 	} else if (!waitingForTx()) {
 		t2Started = now;
-		if (emit(route, AX25_UA, false, answerFinal, lifetime)) queued = Tx::Answer;
+		if (emit(route, lastResult == Result::Refused ? AX25_DM : AX25_UA,
+			 false, answerFinal, lifetime)) queued = Tx::Answer;
 	}
 }
 
@@ -470,8 +483,9 @@ void Ax25Link::txComplete(bool sent, uint32_t now)
 	if (sentFrame == Tx::None) return;
 	queued = Tx::None;
 	if (sentFrame == Tx::Answer) {
-		if (current == State::Releasing) finish(State::Down, Result::Released);
-		else if (sent) finish(State::Up, Result::Connected);
+		if (current == State::Releasing) {
+			finish(State::Down, lastResult == Result::Refused ? Result::Refused : Result::Released);
+		} else if (sent) finish(State::Up, Result::Connected);
 		else finish(State::Down, Result::TxFailed);
 		return;
 	}

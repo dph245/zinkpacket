@@ -75,3 +75,19 @@ queued supervisory response follows the shared radio schedule.
 Reply slots are cleared when a pair retires or its slot is reused.
 Relay admission leaves four packets available in the shared pool.
 The additional relay tracking is built with the AX.25 Link capability.
+
+## Reset of an active pair
+
+A repeated setup command from the initiating station before any transfer
+keeps the existing setup on the opposite segment. After transfer, a SABM for a drained pair
+starts both sequence spaces again. The relay confirms the requesting
+segment, then sends SABM to the opposite station. Both segments hold
+data reception until the new setup completes. A failed rebuild also
+attempts DISC toward the station that may still hold the old link.
+
+If the pair still owns accepted payload, the relay refuses the reset
+with DM on the requesting segment and releases the other with DISC.
+This explicitly terminates the affected pair before reuse. An I frame
+which is still pending could already have reached its destination
+without an acknowledgement, so the relay does not replay it in a new
+session. Pending supervisory replies from the old session are cleared.

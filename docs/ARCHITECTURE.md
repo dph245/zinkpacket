@@ -340,6 +340,9 @@ BLE profile's AX.25 UART at an idle boundary. The adapter parses host
 requests on the mesh thread and maps the four link contexts to channels 1–4.
 WA8DED `O` accepts the host's MAXFRAME ceiling and reports the supported
 window of one outstanding I frame per link.
+The first WA8DED `D` stops new host data and waits for acknowledgement
+of accepted data before sending DISC. A second `D` during the drain
+forces DISC.
 The UART stays in transparent KISS mode by default.
 
 The Dispatcher runs a tight loop:
