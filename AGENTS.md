@@ -9,6 +9,10 @@ touch before writing code. Decisions are in `docs/adr/`.
 - ZInkCore is a history-preserving fork of ZephCore, the Zephyr RTOS port of Arduino MeshCore. The
   fork's focus is a native, low-power E-Paper UI for the Elecrow ThinkNode M1 Companion. Preserve
   MeshCore interoperability, existing CLI commands, radio operation and Companion app behavior.
+- Preserve original MeshCore's frequency configuration freedom in ZInkPacket, within the radio hardware's
+  limits. Do not hard-code regional band limits in the firmware. The optional `radio.txband` setting defaults
+  to `off` and applies to MeshCore and AX.25 alike, using the active modem bandwidth and shared airtime
+  accounting. Keep specific band limits in the configuration of the device or test that needs them.
 - The M1 has an nRF52840, SX1262 and 200×200 monochrome SSD1681 panel. Reuse the Zephyr
   character framebuffer (CFB), frontlight, button and buzzer drivers. InkCore was a design reference.
   Implement the UI with existing Zephyr and ZephCore interfaces. Do not import InkCore code.
