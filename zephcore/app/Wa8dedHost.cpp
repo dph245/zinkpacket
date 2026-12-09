@@ -221,6 +221,12 @@ void Wa8dedHost::handlePacket(uint32_t now)
 			return;
 		}
 		break;
+	case 'O':
+		// Host requests an upper bound. The link can keep one I frame outstanding.
+		if (!*arg) message(Text, "1");
+		else if (*arg >= '1' && *arg <= '7' && !arg[1]) message(Ok);
+		else message(Error, "INVALID PARAMETER");
+		return;
 	case 'I': {
 		if (!*arg) {
 			char call[12];

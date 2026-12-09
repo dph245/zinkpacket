@@ -144,6 +144,51 @@ TEST(wa8ded_link, "UNIT-WA8DED-002", "Host control uses the existing link and st
 	f.reply({1, 0});
 }
 
+TEST(wa8ded_maxframe, "UNIT-WA8DED-010", "XPacket can request MAXFRAME after connect on each channel") {
+	Fixture f;
+	f.enter();
+	CHECK(f.links.configure(local));
+	f.cmd(1, "C PEER-2");
+	f.reply({1, 0});
+	f.links[0].txComplete(true, 100);
+	f.incoming(AX25_UA, false);
+	f.cmd(1, "G");
+	f.reply(1, 3, "(1) CONNECTED to PEER-2");
+	f.feed({1, 1, 1, 'O', '2'});
+	f.reply({1, 0});
+
+	const ax25_address other{{'O','T','H','E','R'}, 5, 3, false};
+	f.cmd(2, "C OTHER-3");
+	f.reply({2, 0});
+	f.links[1].txComplete(true, 100);
+	f.incoming(AX25_UA, false, nullptr, 0, 0, other);
+	f.cmd(2, "G");
+	f.reply(2, 3, "(2) CONNECTED to OTHER-3");
+	f.feed({2, 1, 1, 'O', '2'});
+	f.reply({2, 0});
+	f.cmd(2, "O 7");
+	f.reply({2, 0});
+	f.cmd(1, "O");
+	f.reply(1, 1, "1");
+	f.cmd(2, "O");
+	f.reply(2, 1, "1");
+	f.cmd(2, "O0");
+	f.reply(2, 2, "INVALID PARAMETER");
+	f.cmd(1, "O8");
+	f.reply(1, 2, "INVALID PARAMETER");
+	f.cmd(1, "O22");
+	f.reply(1, 2, "INVALID PARAMETER");
+	f.cmd(5, "O2");
+	f.reply(5, 2, "INVALID CHANNEL");
+
+	f.feed({2, 0, 0, 'A'});
+	f.reply({2, 0});
+	f.feed({2, 0, 0, 'B'});
+	f.reply(2, 2, "TNC BUSY - LINE IGNORED");
+	f.feed({1, 0, 0, 'C'});
+	f.reply({1, 0});
+}
+
 TEST(wa8ded_data, "UNIT-WA8DED-003", "Binary data remain opaque and one write requires capacity for its whole reply") {
 	Fixture f;
 	f.enter();
