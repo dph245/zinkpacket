@@ -9,20 +9,32 @@ const ax25_address local{{'L', 'O', 'C'}, 3, 1, false};
 const ax25_address peer{{'P', 'E', 'E', 'R'}, 4, 2, false};
 const ax25_address other{{'O', 'T', 'H'}, 3, 3, false};
 std::vector<ax25_frame> outgoing;
+std::vector<std::vector<uint8_t>> outgoingData;
 unsigned cancelled;
 bool queueAvailable;
+bool inRadio;
 
 Ax25Link link()
 {
 	outgoing.clear();
+	outgoingData.clear();
 	cancelled = 0;
 	queueAvailable = true;
+	inRadio = false;
 	Ax25Link result([](uint8_t, const ax25_frame &frame, bool tracked, uint32_t lifetime) {
 		CHECK(tracked == (frame.addresses[0].address_flag || lifetime));
 		if (!queueAvailable) return false;
 		outgoing.push_back(frame);
+		outgoingData.emplace_back();
+		if (frame.information_length) {
+			outgoingData.back().assign(frame.information, frame.information + frame.information_length);
+		}
 		return true;
-	}, [](uint8_t, bool) { ++cancelled; return true; });
+	}, [](uint8_t, bool queuedOnly) {
+		if (queuedOnly && inRadio) return false;
+		++cancelled;
+		return true;
+	});
 	CHECK(result.configure(local));
 	return result;
 }
@@ -194,6 +206,118 @@ TEST(ax25_data_window, "UNIT-AX25-DATA-001", "MAXFRAME one and modulo-8 transmit
 		CHECK(!a.dataPending() && a.txAcknowledged() == nr && !a.timerRunning());
 	}
 	CHECK(a.dataSent() == 9 && a.dataRepeated() == 0);
+}
+
+TEST(ax25_data_cumulative, "UNIT-AX25-DATA-008", "Seven queued I frames use a cumulative modulo-8 window and keep the oldest T1") {
+	auto a = connected();
+	a.setMaxFrame(7);
+	for (uint8_t i = 0; i < 7; ++i) CHECK(a.sendData(&i, 1));
+	CHECK(a.txBuffered() == 7 && a.txOutstanding() == 0);
+	CHECK(!a.sendData(payload, sizeof(payload)));
+	a.receive(supervisory(AX25_RR, 1), 2);
+	CHECK(a.txOutstanding() == 0 && a.txBuffered() == 7);
+	for (uint8_t i = 0; i < 7; ++i) {
+		CHECK(outgoing.back().control.send_sequence == i);
+		CHECK(outgoingData.back() == std::vector<uint8_t>{i});
+		a.txComplete(true, 10 + i);
+	}
+	CHECK(a.remaining(16) == Ax25Link::T1Ms - 6);
+	a.receive(supervisory(AX25_RR, 6), 20);
+	CHECK(a.txOutstanding() == 1 && a.txBuffered() == 1);
+	for (uint8_t i = 7; i < 9; ++i) CHECK(a.sendData(&i, 1));
+	a.receive(supervisory(AX25_RR, 0), 21); // N(S)=7 has not completed TX
+	CHECK(a.txAcknowledged() == 6);
+	a.txComplete(true, 30);
+	CHECK(a.txSequence() == 0 && outgoing.back().control.send_sequence == 0);
+	CHECK(outgoingData.back() == std::vector<uint8_t>{8});
+	a.receive(information(0, 0), 31); // cumulative piggybacked ACK across wrap
+	CHECK(a.txBuffered() == 1 && a.txOutstanding() == 0 && a.hasRxData());
+	a.txComplete(true, 32);
+	a.receive(supervisory(AX25_RR, 1), 33);
+	CHECK(!a.dataPending() && !a.timerRunning());
+}
+
+TEST(ax25_data_replay_window, "UNIT-AX25-DATA-009", "REJ and T1 Final replay only unacknowledged I frames before sending new data") {
+	auto a = connected();
+	a.setMaxFrame(7);
+	for (uint8_t i = 0; i < 5; ++i) CHECK(a.sendData(&i, 1));
+	for (uint8_t i = 0; i < 4; ++i) a.txComplete(true, 10 + i);
+	CHECK(outgoing.back().control.send_sequence == 4);
+	a.receive(supervisory(AX25_REJ, 1), 14);
+	CHECK(cancelled == 1 && outgoing.back().control.send_sequence == 1);
+	a.receive(supervisory(AX25_RR, 2), 15); // ACK cancels the queued retry only
+	CHECK(cancelled == 2 && outgoing.back().control.send_sequence == 2);
+	a.txComplete(true, 16);
+	CHECK(outgoing.back().control.send_sequence == 3);
+	a.receive(supervisory(AX25_RNR, 3), 17);
+	CHECK(cancelled == 3 && a.peerIsBusy() && !a.waitingForTx());
+	a.expire(17 + Ax25Link::T1Ms);
+	CHECK(outgoing.back().control.type == AX25_RR && outgoing.back().control.poll_final);
+	a.txComplete(true, 10020);
+	a.receive(supervisory(AX25_RNR, 3, true), 10021);
+	CHECK(a.peerIsBusy() && !a.waitingForTx() && a.txOutstanding() == 1);
+	a.receive(supervisory(AX25_RR, 3), 10022);
+	CHECK(outgoing.back().control.send_sequence == 3 && outgoingData.back() == std::vector<uint8_t>{3});
+	a.txComplete(true, 10023);
+	CHECK(outgoing.back().control.send_sequence == 4 && outgoingData.back() == std::vector<uint8_t>{4});
+	a.txComplete(true, 10024);
+	CHECK(a.txOutstanding() == 2 && a.dataRepeated() == 2);
+	a.expire(10023 + Ax25Link::T1Ms);
+	a.txComplete(true, 20024);
+	a.receive(supervisory(AX25_RR, 4, true), 20025);
+	CHECK(outgoing.back().control.send_sequence == 4 && a.txOutstanding() == 1);
+	a.txComplete(true, 20026);
+	a.receive(supervisory(AX25_RR, 5), 20027);
+	CHECK(!a.dataPending() && a.dataRepeated() == 3);
+}
+
+TEST(ax25_data_queued_drain, "UNIT-AX25-DATA-010", "A lowered window and local queue pressure preserve accepted data until an ordered DISC") {
+	auto a = connected();
+	a.setMaxFrame(3);
+	for (uint8_t i = 0; i < 3; ++i) CHECK(a.sendData(&i, 1));
+	a.setMaxFrame(2);
+	queueAvailable = false;
+	a.txComplete(true, 10);
+	CHECK(a.txBuffered() == 3 && a.txOutstanding() == 1 && !a.waitingForTx());
+	CHECK(a.nextWake(10) == Ax25Link::T2Ms);
+	queueAvailable = true;
+	a.expire(10 + Ax25Link::T2Ms);
+	a.txComplete(true, 1011);
+	CHECK(a.txOutstanding() == 2 && !a.waitingForTx());
+	CHECK(a.disconnectAfterData() && !a.canSendData());
+	a.receive(supervisory(AX25_RR, 2), 1012);
+	CHECK(outgoing.back().control.type == AX25_I && outgoing.back().control.send_sequence == 2);
+	a.txComplete(true, 1013);
+	a.receive(supervisory(AX25_RR, 3), 1014);
+	CHECK(outgoing.back().control.type == AX25_DISC && a.state() == State::Disconnecting);
+}
+
+TEST(ax25_data_oldest_t1, "UNIT-AX25-DATA-011", "An expired oldest T1 replaces a newer queued I but awaits an in-flight TX result") {
+	for (const bool started : {false, true}) {
+		auto a = connected();
+		a.setMaxFrame(2);
+		CHECK(a.sendData(payload, sizeof(payload)));
+		CHECK(a.sendData(payload, sizeof(payload)));
+		a.txComplete(true, 10);
+		CHECK(a.nextWake(10) == Ax25Link::T1Ms);
+		inRadio = started;
+		const auto deadline = 10 + Ax25Link::T1Ms;
+		a.expire(deadline);
+		if (started) {
+			CHECK(a.nextWake(deadline) == Ax25Link::NoWake);
+			CHECK(a.waitingForTx() && cancelled == 0);
+			a.txComplete(true, deadline + 1);
+			CHECK(a.nextWake(deadline + 1) == 0);
+			a.expire(deadline + 1);
+		} else {
+			CHECK(cancelled == 1 && a.txSequence() == 1);
+		}
+		CHECK(outgoing.back().control.type == AX25_RR && outgoing.back().control.poll_final);
+		a.txComplete(true, deadline + 2);
+		a.receive(supervisory(AX25_RR, 1, true), deadline + 3);
+		CHECK(outgoing.back().control.type == AX25_I && outgoing.back().control.send_sequence == 1);
+		CHECK(a.txOutstanding() == unsigned(started));
+	}
 }
 
 TEST(ax25_data_rx, "UNIT-AX25-DATA-002", "T2, one delivery per N(S), REJ exception and RNR until the mailbox is drained") {

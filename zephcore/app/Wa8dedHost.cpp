@@ -293,8 +293,8 @@ void Wa8dedHost::queryStatus()
 	}
 	const auto &link = links[input[0] - 1];
 	using State = Ax25Link::State;
-	const bool sent = link.txSequence() != link.txAcknowledged();
-	const bool queued = link.dataPending() && !sent;
+	const unsigned sent = link.txOutstanding();
+	const unsigned queued = link.txBuffered() - sent;
 	unsigned state = 0;
 	switch (link.state()) {
 	case State::Down: break;
@@ -400,12 +400,17 @@ void Wa8dedHost::handlePacket(uint32_t now)
 			return;
 		}
 		break;
-	case 'O':
-		// Host requests an upper bound. The link can keep one I frame outstanding.
-		if (!*arg) message(Text, "1");
-		else if (*arg >= '1' && *arg <= '7' && !arg[1]) message(Ok);
-		else message(Error, "INVALID PARAMETER");
+	case 'O': {
+		if (!*arg) {
+			const char value[] = {char('0' + (channel ? link.maxFrame() : links.defaultMaxFrame())), 0};
+			message(Text, value);
+		} else if (*arg >= '1' && *arg <= '7' && !arg[1]) {
+			if (channel) link.setMaxFrame(*arg - '0', now);
+			else links.setDefaultMaxFrame(*arg - '0');
+			message(Ok);
+		} else message(Error, "INVALID PARAMETER");
 		return;
+	}
 	case 'I': {
 		if (!*arg) {
 			char call[12];
@@ -437,7 +442,10 @@ void Wa8dedHost::handlePacket(uint32_t now)
 	}
 	case 'D':
 		if (!*arg && channel != 0) {
-			if (link.state() == State::Down || link.disconnectAfterData()) message(Ok);
+			if (link.state() == State::Down) {
+				link.setMaxFrame(0);
+				message(Ok);
+			} else if (link.disconnectAfterData()) message(Ok);
 			else message(Error, "CANNOT DISCONNECT");
 			return;
 		}

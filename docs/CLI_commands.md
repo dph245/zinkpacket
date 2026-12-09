@@ -406,6 +406,8 @@ A Companion with the AX.25 link capability also has these local commands.
 | `get ax25.digi.link [1-4]` | Shows endpoint callsigns, both states, downstream command attempts and occupied buffers for one pair. Omitting the slot selects 1. |
 | `get ax25.digi.idle` | Shows the T3 interval in seconds or `off`. The boot default is 600 seconds. |
 | `set ax25.digi.idle SECONDS\|off` | Sets the runtime T3 interval for each established relay segment. A quiet segment sends an RR/P or RNR/P and checks for Final using T1/N2. A terminal failure closes both segments. `off` disables the idle enquiries. |
+| `get ax25.digi.maxframe` | Shows the configured MAXFRAME for intelligent relay segments. The boot default is 1. |
+| `set ax25.digi.maxframe 1-7` | Sets the runtime window for each intelligent relay segment while all pairs are down. Each segment tracks and recovers its own outstanding frames. |
 
 Intelligent mode handles up to four segmented modulo-8 link pairs.
 Each direction forwards I frames in sequence and signals receive busy
@@ -439,13 +441,13 @@ a UART text console.
 | `set ax25.local off` | Restores transparent KISS under the same idle conditions. KISS is also the default at boot. |
 | `ax25 connect [channel] CALL[-SSID] [VIA DIGI ...]` | Queues SABM in a free slot. Supply the VIA callsigns in outbound order for a routed link. |
 | `ax25 disconnect [channel]` | Queues DISC for that slot’s connected peer. |
-| `ax25 sendhex [channel] HEX` | Queues 1–60 data bytes as pairs of hexadecimal digits. One I frame may be outstanding per slot. |
+| `ax25 sendhex [channel] HEX` | Queues 1–60 data bytes as pairs of hexadecimal digits, up to the slot's transmit window. The boot default is one frame. |
 | `ax25 read [channel]` | Consumes up to 60 received bytes as `more=0 data=HEX` or `more=1 data=HEX`. Repeat while `more=1`. Unread data remain available after release until the next setup on the channel or local address configuration. Returns `empty` when no frame is waiting. |
 | `get ax25.data [channel]` | Shows modulo-8 V(S), V(A) and V(R), pending data, peer busy state and data counters. |
 
 The optional channel is 1–4 and defaults to 1. In WA8DED, `Y` reports
-the four supported channels. `O 1` through `O 7` request a MAXFRAME ceiling.
-`O` reports the effective window of one outstanding I frame per link.
+the four supported channels. `L` reports accepted unsent and transmitted
+unacknowledged I-frame counts for the selected link.
 The first WA8DED `D` waits for accepted host data to be acknowledged
 before it sends DISC. A second `D` while waiting forces the disconnect.
 Unread receive data remain available through `G` after local or remote DISC.
@@ -463,6 +465,7 @@ See [Sprint 21](ZINKPACKET_SPRINT_21.md) for the header format and test results.
 
 | WA8DED host command | Effect |
 |---|---|
+| `O [1–7]` | Reads or sets the transmit window. Both `O2` and `O 2` are accepted. Channel 0 holds the default, initially 1. Channels 1–4 can override it independently until release. Lowering a window preserves already accepted frames. |
 | `U` | Read the stored connect text. |
 | `U 0` | Disable delivery and keep the text in RAM. |
 | `U 1 [text]`, `U 2 [text]` | Enable the text for new incoming links after UA completion. An optional text replaces the stored text, up to 120 bytes. The historical terminal-only `//Q` action is outside this host adapter. |

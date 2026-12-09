@@ -51,6 +51,11 @@
   `ax25.digi.idle`. Unanswered polls enter T1/N2 recovery.
   [Sprint 23](../docs/ZINKPACKET_SPRINT_23.md)
 
+- AX.25 transmit windows support 1–7 I frames per link segment with
+  cumulative acknowledgements. WA8DED `O` configures endpoint channels
+  and `ax25.digi.maxframe` configures intelligent relay segments.
+  The boot default is 1. [Sprint 24](../docs/ZINKPACKET_SPRINT_24.md)
+
 - `set radio.txband` configures one regional TX band and airtime limit per
   radio for MeshCore and AX.25. AX.25 is available on radio presets supported
   by the hardware. The optional TX band is off by default.

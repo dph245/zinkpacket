@@ -152,6 +152,8 @@ TEST(wa8ded_maxframe, "UNIT-WA8DED-010", "XPacket can request MAXFRAME after con
 	Fixture f;
 	f.enter();
 	CHECK(f.links.configure(local));
+	f.cmd(0, "O");
+	f.reply(0, 1, "1");
 	f.cmd(1, "C PEER-2");
 	f.reply({1, 0});
 	f.links[0].txComplete(true, 100);
@@ -173,9 +175,19 @@ TEST(wa8ded_maxframe, "UNIT-WA8DED-010", "XPacket can request MAXFRAME after con
 	f.cmd(2, "O 7");
 	f.reply({2, 0});
 	f.cmd(1, "O");
-	f.reply(1, 1, "1");
+	f.reply(1, 1, "2");
 	f.cmd(2, "O");
-	f.reply(2, 1, "1");
+	f.reply(2, 1, "7");
+	f.cmd(0, "O3");
+	f.reply({0, 0});
+	f.cmd(0, "O");
+	f.reply(0, 1, "3");
+	f.cmd(1, "O");
+	f.reply(1, 1, "2");
+	f.cmd(2, "O");
+	f.reply(2, 1, "7");
+	f.cmd(3, "O");
+	f.reply(3, 1, "3");
 	f.cmd(2, "O0");
 	f.reply(2, 2, "INVALID PARAMETER");
 	f.cmd(1, "O8");
@@ -188,9 +200,18 @@ TEST(wa8ded_maxframe, "UNIT-WA8DED-010", "XPacket can request MAXFRAME after con
 	f.feed({2, 0, 0, 'A'});
 	f.reply({2, 0});
 	f.feed({2, 0, 0, 'B'});
-	f.reply(2, 2, "TNC BUSY - LINE IGNORED");
+	f.reply({2, 0});
+	f.cmd(2, "L");
+	f.reply(2, 1, "0 0 2 0 0 4");
+	f.links[1].txComplete(true, 101);
+	f.cmd(2, "L");
+	f.reply(2, 1, "0 0 1 1 0 6");
 	f.feed({1, 0, 0, 'C'});
 	f.reply({1, 0});
+	f.incoming(AX25_DISC, true, nullptr, 0, 0, other);
+	f.links[1].txComplete(true, 102);
+	f.cmd(2, "O");
+	f.reply(2, 1, "3");
 }
 
 TEST(wa8ded_drain, "UNIT-WA8DED-011", "First D drains accepted data and a second D forces release") {

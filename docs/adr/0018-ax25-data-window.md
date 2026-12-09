@@ -34,3 +34,25 @@ can apply backpressure. Transparent KISS retains ownership at boot.
 ## Status
 
 Accepted in ZInkPacket Sprint 9.
+
+## Sprint 24 amendment
+
+Each link has a fixed transmit ring with seven entries. MAXFRAME limits
+both host admission and the count sent before acknowledgement. Each entry
+holds the PID and information bytes permitted by the radio frame limit.
+The receive mailbox remains one entry.
+
+V(A) and V(S) delimit the transmitted part of the ring. A valid N(R)
+removes the acknowledged prefix. The replay count identifies the remaining
+suffix after REJ, recovery Final or clearance of peer busy. Replay takes
+precedence over first transmissions and retains the original N(S) and PID.
+Each segment uses one tracked Dispatcher slot. T1 starts at TX_DONE and
+tracks the oldest outstanding frame. A queued newer I frame can give up
+its radio slot to a T1 enquiry. The radio completion settles a frame
+already in flight before the enquiry proceeds.
+
+WA8DED `O` controls individual endpoint windows and the channel 0 default.
+The intelligent relay applies one configurable limit independently to
+each segment. Both mechanisms start at one after boot.
+[AX.25 v2.2, §§4.2.3–4.2.4, 4.3.2 and 6.7.2.3](https://files.tapr.org/tech_docs/AX25/AX25.2.2.pdf)
+· [TheFirmware 2.6, command O](https://ralfzimmermann.de/tf26_2.html)
