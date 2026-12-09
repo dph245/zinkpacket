@@ -338,17 +338,21 @@ local receive backpressure overlaps an open REJ.
 
 A setup UA can use the full T1/N2 retry window. It stays in the shared
 queue with a deadline measured from the first SABM. A matching retry
-keeps that deadline. Established relay pairs use a monotonic idle
-deadline based on progress in either direction. Idle expiry waits for
-buffered data, pending transmissions and outstanding recovery polls.
-Once the pair is quiet and the deadline has elapsed, the normal DISC
-path releases both segments.
+keeps that deadline. T3 tracks inactivity per connected link segment.
+When the segment has no pending I frame or enquiry, T3 expiry queues
+an RR/P or RNR/P. Radio completion starts T1, and a valid Final ends
+recovery and restarts T3. An intelligent relay checks both established
+segments independently. A terminal link failure closes both segments
+through the existing DISC path.
 
 The [WA8DED adapter](ZINKPACKET_SPRINT_10.md) can take over the Heltec
 BLE profile's AX.25 UART at an idle boundary. The adapter parses host
 requests on the mesh thread and maps the four link contexts to channels 1–4.
 WA8DED `O` accepts the host's MAXFRAME ceiling and reports the supported
 window of one outstanding I frame per link.
+WA8DED `@T3` configures endpoint T3 in units of 10 ms. The two
+segments of an intelligent relay use the interval from
+`ax25.digi.idle` with independent timestamps.
 The first WA8DED `D` stops new host data and waits for acknowledgement
 of accepted data before sending DISC. A second `D` during the drain
 forces DISC. `G` can still retrieve unread data after either local

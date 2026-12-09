@@ -653,26 +653,26 @@ TEST(ax25_digi_setup_under_hold, "UNIT-AX25-SEGMENT-013", "Four SABM survive sha
 	CHECK(fixture.radio.attempts == 9 && fixture.dispatcher.getTotalAirTime() == 4050 && fixture.radio.no_lbt == 0);
 }
 
-TEST(ax25_digi_orphan_default, "UNIT-AX25-SEGMENT-014", "A quiet established pair releases both segments and frees its slot") {
+TEST(ax25_digi_t3_default, "UNIT-AX25-SEGMENT-014", "Quiet relay segments whose polls receive Final remain connected") {
 	DigiBankFixture f;
 	f.connect(0, 2, 1);
-	CHECK(f.bank.receive(incoming(AX25_RNR, false, false, false), relay, false, 5));
-	CHECK(f.bank[0].down().peerIsBusy() && f.bank[0].buffered() == 0);
-	const uint32_t deadline = 4 + 600000;
+	const uint32_t deadline = 2 + 600000;
 	const auto before = f.sent.size();
 	f.bank.expire(deadline - 1);
 	CHECK(f.sent.size() == before);
 	f.bank.expire(deadline);
-	CHECK(f.sent.size() == before + 2);
-	for (uint8_t segment = 0; segment < 2; ++segment) {
-		CHECK(f.sent[before + segment].segment == segment);
-		CHECK(f.sent[before + segment].frame.control.type == AX25_DISC);
-		f.bank.txComplete(segment, true, deadline + 1);
-	}
-	f.receive(AX25_UA, 2, true, false, deadline + 2);
-	f.receive(AX25_UA, 2, false, false, deadline + 3);
-	CHECK(f.bank.active() == 0 && f.bank.buffered() == 0);
-	f.connect(0, 3, deadline + 4);
+	CHECK(f.sent.size() == before + 1 && f.sent.back().segment == 0);
+	CHECK(f.sent.back().frame.control.type == AX25_RR && f.sent.back().frame.control.poll_final);
+	f.bank.expire(deadline + 2);
+	CHECK(f.sent.size() == before + 2 && f.sent.back().segment == 1);
+	CHECK(f.sent.back().frame.control.type == AX25_RR && f.sent.back().frame.control.poll_final);
+	f.bank.txComplete(0, true, deadline + 3);
+	f.receive(AX25_RR, 2, true, false, deadline + 4);
+	f.bank.txComplete(1, true, deadline + 5);
+	f.receive(AX25_RNR, 2, false, false, deadline + 6);
+	CHECK(f.bank.active() == 1 && f.bank.buffered() == 0);
+	CHECK(f.bank[0].up().state() == State::Up && f.bank[0].down().state() == State::Up);
+	CHECK(f.bank[0].down().peerIsBusy() && f.bank.nextWake(deadline + 6) == 599998);
 }
 
 TEST(ax25_digi_bounded_ua, "UNIT-AX25-SEGMENT-015", "An accepting relay preserves FIFO position and a single bounded UA deadline") {
@@ -693,53 +693,40 @@ TEST(ax25_digi_bounded_ua, "UNIT-AX25-SEGMENT-015", "An accepting relay preserve
 	CHECK(f.bank[0].up().result() == Ax25Link::Result::Timeout);
 }
 
-TEST(ax25_digi_idle_progress, "UNIT-AX25-SEGMENT-016", "Idle expiry follows data progress and lets a temporarily busy segment recover") {
+TEST(ax25_digi_t3_silent_segment, "UNIT-AX25-SEGMENT-016", "Only the silent segment enters recovery and its failure frees the pair") {
 	DigiBankFixture f;
 	const uint32_t start = UINT32_MAX - 1000;
-	f.bank.setIdleTimeout(500);
+	constexpr uint32_t interval = 15000;
+	f.bank.setT3Interval(0);
 	f.connect(0, 2, start);
-	f.connect(1, 3, start + 10);
-	f.receive(AX25_I, 3, true, true, start + 30);
-	f.bank.txComplete(3, true, start + 31);
-	auto rnr = incoming(AX25_RNR, false, false, false);
-	rnr.addresses[1].ssid = 3;
-	CHECK(f.bank.receive(rnr, relay, false, start + 50));
-	CHECK(f.bank.nextWake(start + 499) == 4);
-	f.bank.expire(start + 503);
+	CHECK(f.bank.nextWake(start + interval) == Ax25Link::NoWake);
+	f.bank.setT3Interval(interval);
+	auto now = start + 1 + interval;
+	const auto quiet = incoming(AX25_RR, false, false, false);
+	for (unsigned attempt = 0; attempt <= Ax25Link::N2; ++attempt) {
+		CHECK(f.bank.receive(quiet, relay, false, now - 1));
+		CHECK(f.bank.nextWake(now - 1) == 1);
+		const auto before = f.sent.size();
+		f.bank.expire(now);
+		CHECK(f.sent.size() == before + 1 && f.sent.back().segment == 0);
+		CHECK(f.sent.back().frame.control.type == AX25_RR && f.sent.back().frame.control.poll_final);
+		f.bank.txComplete(0, true, ++now);
+		now += Ax25Link::T1Ms;
+	}
+	CHECK(f.bank.receive(quiet, relay, false, now - 1));
+	f.bank.expire(now);
 	CHECK(f.bank[0].up().state() == State::Disconnecting && f.bank[0].down().state() == State::Disconnecting);
-	CHECK(f.bank[1].buffered() == 1 && f.bank[1].up().state() == State::Up && f.bank[1].down().state() == State::Up);
-	f.bank.txComplete(0, true, start + 504);
-	f.bank.txComplete(1, true, start + 504);
-	f.receive(AX25_UA, 2, true, false, start + 505);
-	f.receive(AX25_UA, 2, false, false, start + 506);
-	CHECK(f.bank.active() == 1);
-
-	auto rr = incoming(AX25_RR, false, false, false);
-	rr.addresses[1].ssid = 3;
-	const uint32_t previousDeadline = start + 30 + Ax25Link::SetupRetryWindowMs;
-	CHECK(f.bank.receive(rr, relay, false, previousDeadline - 100));
-	f.bank.expire(previousDeadline);
-	CHECK(f.bank[1].up().state() == State::Up && f.bank[1].down().waitingForTx());
-	f.bank.txComplete(3, true, previousDeadline + 900);
-	const auto acknowledged = previousDeadline + 1000;
-	rr.control.receive_sequence = 1;
-	CHECK(f.bank.receive(rr, relay, false, acknowledged));
-	CHECK(f.bank[1].buffered() == 0 && f.bank.nextWake(acknowledged) == 500);
-	f.bank.expire(acknowledged + 499);
-	CHECK(f.bank[1].up().state() == State::Up && f.bank[1].down().state() == State::Up);
-	f.bank.setIdleTimeout(0);
-	f.bank.expire(acknowledged + 500);
-	CHECK(f.bank.nextWake(acknowledged + 500) == Ax25Link::NoWake);
-	CHECK(f.bank.active() == 1 && f.bank[1].up().state() == State::Up);
-	f.bank.setIdleTimeout(500);
-	CHECK(f.bank.nextWake(acknowledged + 500) == 0);
-	f.bank.expire(acknowledged + 500);
-	CHECK(f.bank[1].up().state() == State::Disconnecting && f.bank[1].down().state() == State::Disconnecting);
+	f.bank.txComplete(0, true, now + 1);
+	f.bank.txComplete(1, true, now + 1);
+	f.receive(AX25_UA, 2, true, false, now + 2);
+	f.receive(AX25_UA, 2, false, false, now + 3);
+	CHECK(f.bank.active() == 0 && f.bank.buffered() == 0);
+	f.connect(0, 3, now + 4);
 }
 
-TEST(ax25_digi_idle_busy_recovery, "UNIT-AX25-SEGMENT-017", "Idle allows RNR polling and a silent peer then exhausts N2") {
+TEST(ax25_digi_busy_recovery_without_t3, "UNIT-AX25-SEGMENT-017", "T3 off retains RNR polling and N2 data recovery") {
 	DigiBankFixture f;
-	f.bank.setIdleTimeout(500);
+	f.bank.setT3Interval(0);
 	f.connect(0, 2, 1);
 	f.receive(AX25_I, 2, true, true, 5);
 	f.bank.txComplete(1, true, 6);
@@ -766,43 +753,40 @@ TEST(ax25_digi_idle_busy_recovery, "UNIT-AX25-SEGMENT-017", "Idle allows RNR pol
 	CHECK(f.bank.active() == 0);
 }
 
-TEST(ax25_digi_idle_during_recovery, "UNIT-AX25-SEGMENT-018", "A short idle timeout permits the same delayed poll recovery as idle off") {
-	for (const uint32_t idle : {0u, 8000u}) {
+TEST(ax25_digi_t3_during_recovery, "UNIT-AX25-SEGMENT-018", "A short T3 permits the same delayed data recovery as T3 off") {
+	for (const uint32_t t3 : {0u, 8000u}) {
 		DigiBankFixture f;
-		f.bank.setIdleTimeout(idle);
+		f.bank.setT3Interval(t3);
 		f.connect(0, 2, 1);
 		f.receive(AX25_I, 2, true, true, 10);
 		CHECK(f.bank[0].buffered() == 1);
 		f.bank.txComplete(1, true, 5010);
+		const auto upstream = incoming(AX25_RR, true, false, false);
+		CHECK(f.bank.receive(upstream, relay, false, 15009));
 		f.bank.expire(15010);
 		CHECK(f.sent.back().segment == 1 && f.sent.back().frame.control.type == AX25_RR);
 		f.bank.txComplete(1, true, 20010);
+		CHECK(f.bank.receive(upstream, relay, false, 30008));
 		f.bank.expire(30009);
 		const auto before = f.sent.size();
 		f.bank.expire(30010);
 		CHECK(f.sent.size() == before + 1);
 		CHECK(f.sent.back().segment == 1 && f.sent.back().frame.control.type == AX25_RR);
 		CHECK(f.bank[0].up().state() == State::Up && f.bank[0].buffered() == 1);
-		CHECK(f.bank.nextWake(30010) == Ax25Link::NoWake); // Poll waiting for TX_DONE.
+		CHECK(!f.bank[0].down().timerRunning()); // Poll waiting for TX_DONE.
 		f.bank.txComplete(1, true, 35010);
 
 		auto rr = incoming(AX25_RR, false, false, false);
 		rr.control.receive_sequence = 1;
 		CHECK(f.bank.receive(rr, relay, false, 35011));
-		CHECK(f.bank[0].buffered() == 0 && f.bank.nextWake(35011) == Ax25Link::T1Ms - 1);
+		CHECK(f.bank[0].buffered() == 0 && f.bank[0].down().remaining(35011) == Ax25Link::T1Ms - 1);
+		CHECK(f.bank.receive(upstream, relay, false, 43010));
 		f.bank.expire(43011); // Data acknowledged, but the poll still awaits Final.
 		CHECK(f.sent.size() == before + 1 && f.bank[0].down().state() == State::Up);
 		rr.control.poll_final = true;
 		CHECK(f.bank.receive(rr, relay, false, 43012));
-		CHECK(f.bank.nextWake(43012) == (idle ? 0 : Ax25Link::NoWake));
-		f.bank.expire(43012);
-		CHECK(f.sent.size() == before + (idle ? 3 : 1));
-		if (idle) {
-			f.bank.txComplete(0, true, 43013);
-			f.bank.txComplete(1, true, 43013);
-			f.receive(AX25_UA, 2, true, false, 43014);
-			f.receive(AX25_UA, 2, false, false, 43015);
-			CHECK(f.bank.active() == 0);
-		} else CHECK(f.bank.active() == 1 && f.bank[0].down().state() == State::Up);
+		CHECK(f.bank.nextWake(43012) == (t3 ? t3 - 2 : Ax25Link::NoWake));
+		CHECK(f.bank[0].down().nextWake(43012, t3) == (t3 ? t3 : Ax25Link::NoWake));
+		CHECK(f.sent.size() == before + 1 && f.bank.active() == 1);
 	}
 }

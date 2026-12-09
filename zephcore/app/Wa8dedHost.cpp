@@ -4,6 +4,7 @@
 #include <mesh/Ax25Address.h>
 #include <mesh/MeshCore.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 namespace {
@@ -446,6 +447,25 @@ void Wa8dedHost::handlePacket(uint32_t now)
 			char text[12];
 			snprintf(text, sizeof(text), "%u", freeBufferBlocks());
 			message(Text, text);
+			return;
+		}
+		if (strncmp(arg, "T3", 2) == 0 && (!arg[2] || arg[2] == ' ')) {
+			arg += 2;
+			while (*arg == ' ') ++arg;
+			if (!*arg) {
+				char text[8];
+				snprintf(text, sizeof(text), "%u", unsigned(links.getT3Interval() / 10));
+				message(Text, text);
+			} else {
+				char *end;
+				const auto ticks = strtoul(arg, &end, 10);
+				if (*arg < '0' || *arg > '9' || *end || ticks > UINT16_MAX) {
+					message(Error, "INVALID PARAMETER");
+				} else {
+					links.setT3Interval(ticks * 10);
+					message(Ok);
+				}
+			}
 			return;
 		}
 		break;

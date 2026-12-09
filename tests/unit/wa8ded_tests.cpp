@@ -712,3 +712,27 @@ TEST(wa8ded_connect_text, "UNIT-WA8DED-017", "CTEXT survives disabling and host 
 	f.host.sendConnectTexts();
 	CHECK(!f.link.dataPending() && radio[14] == 0x3f);
 }
+
+TEST(wa8ded_t3, "UNIT-WA8DED-018", "WA8DED @T3 reads and sets the link-bank interval in ten-millisecond units") {
+	Fixture f;
+	f.enter();
+	f.cmd(0, "@T3");
+	f.reply(0, 1, "18000");
+	f.cmd(0, "@T3 65536");
+	f.reply(0, 2, "INVALID PARAMETER");
+	f.cmd(0, "@T3 -1");
+	f.reply(0, 2, "INVALID PARAMETER");
+	f.cmd(0, "@T3 1s");
+	f.reply(0, 2, "INVALID PARAMETER");
+	f.cmd(0, "@T3 1250");
+	f.reply({0, 0});
+	f.cmd(4, "@T3");
+	f.reply(4, 1, "1250");
+	CHECK(f.links.configure(local));
+	f.incoming(AX25_SABM, true);
+	f.link.txComplete(true, 101);
+	CHECK(f.links.nextWake(101) == 12500);
+	f.cmd(0, "@T3 0");
+	f.reply({0, 0});
+	CHECK(f.links.nextWake(101) == Ax25Link::NoWake);
+}
