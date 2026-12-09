@@ -95,8 +95,15 @@ bool Ax25Digi::receive(const ax25_frame &frame, const ax25_address &digi, bool e
 	auto direct = frame;
 	direct.address_count = 2;
 	auto &link = segment == Upstream ? upstream : downstream;
+	auto &other = segment == Upstream ? downstream : upstream;
 	using State = Ax25Link::State;
 	using Result = Ax25Link::Result;
+	if (draining == Unmatched && frame.control.type == AX25_DISC &&
+	    frame.addresses[0].address_flag && established() && (link.hasRxData() || other.dataPending())) {
+		draining = segment;
+		drainStarted = now;
+		link.preserveRelayRx = true;
+	}
 	if (alreadyActive && frame.control.type == AX25_SABM && frame.addresses[0].address_flag) {
 		if (link.state() == State::Down) {
 			// The pair still owns the path while its other segment opens or closes.
@@ -142,6 +149,22 @@ void Ax25Digi::advance(uint32_t now)
 {
 	using State = Ax25Link::State;
 	if (!inUse) return;
+	forwardPending = false;
+	if (draining != Unmatched) {
+		auto &rx = draining == Upstream ? upstream : downstream;
+		auto &tx = draining == Upstream ? downstream : upstream;
+		upstream.setReceiveMode(Ax25Link::ReceiveMode::Held, now);
+		downstream.setReceiveMode(Ax25Link::ReceiveMode::Held, now);
+		if (tx.state() == State::Up && now - drainStarted < Ax25Link::SetupRetryWindowMs) {
+			forwardPending = forward(rx, tx, now);
+			forwardAttempted = now;
+			if (rx.hasRxData() || tx.dataPending()) return;
+		}
+		rx.releaseReceive(now);
+		rx.preserveRelayRx = false;
+		draining = Unmatched;
+		forwardPending = false;
+	}
 	auto &first = initiating == Upstream ? upstream : downstream;
 	auto &second = initiating == Upstream ? downstream : upstream;
 	if (first.state() == State::Up && !secondStarted) {
@@ -171,7 +194,6 @@ void Ax25Digi::advance(uint32_t now)
 	const auto mode = ready ? Ax25Link::ReceiveMode::Forward : Ax25Link::ReceiveMode::Held;
 	upstream.setReceiveMode(mode, now);
 	downstream.setReceiveMode(mode, now);
-	forwardPending = false;
 	if (ready) {
 		const bool forwardBlocked = forward(upstream, downstream, now);
 		const bool reverseBlocked = forward(downstream, upstream, now);
@@ -227,6 +249,11 @@ uint32_t Ax25Digi::nextWake(uint32_t now, uint32_t t3Interval) const
 	uint32_t wake = upstream.nextWake(now, interval);
 	const auto downstreamWake = downstream.nextWake(now, interval);
 	if (downstreamWake < wake) wake = downstreamWake;
+	if (draining != Unmatched) {
+		const auto waited = now - drainStarted;
+		const auto deadline = waited < Ax25Link::SetupRetryWindowMs ? Ax25Link::SetupRetryWindowMs - waited : 0;
+		if (deadline < wake) wake = deadline;
+	}
 	const Release *releases[] = {&upstreamRelease, &downstreamRelease};
 	for (const auto *release : releases) {
 		if (!release->pending) continue;

@@ -137,7 +137,7 @@ private:
 	uint8_t txWindow[MaxWindow];
 	uint8_t rxData[MaxInfo], rxPid[2];
 	uint8_t rxLength = 0, rxPidLength = 0, rxOffset = 0;
-	bool rxAvailable = false;
+	bool rxAvailable = false, preserveRelayRx = false;
 };
 
 // The mesh thread owns the bank and its independent links.

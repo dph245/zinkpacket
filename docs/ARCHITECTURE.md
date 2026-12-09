@@ -298,6 +298,13 @@ and resumes the input segment with RR. PID and payload bytes are
 preserved, and each segment manages its own sequence numbers and
 recovery. After a terminal data failure the relay discards the pair's
 buffered data and attempts a bounded DISC exchange on both segments.
+After an incoming DISC on an established pair, the relay answers locally
+and lets data already accepted from that requester drain on the opposite
+segment. It stops accepting reverse data during this phase. The outgoing
+segment sends DISC after acknowledgment of the last pending I frame, or
+starts release if the segment fails or the 30-second drain window expires.
+More than one intelligent relay can terminate segments on a directed path.
+Transparent hops can appear before, between or after intelligent relays.
 Transparent mode remains the boot default.
 [ADR 0023](adr/0023-ax25-segmented-digipeating.md).
 
