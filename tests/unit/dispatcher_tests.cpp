@@ -913,3 +913,36 @@ TEST(dispatch_ax25_independent_slots, "UNIT-DISPATCH-AX25-013", "A cancellation 
 	CHECK(first == 1 && second == 1 && f.dispatcher.ax25TxIdle());
 	CHECK(f.pool.getFreeCount() == 32);
 }
+
+TEST(dispatcher_segmented_pool_budget, "UNIT-AX25-DIGI-POOL", "Relay responses have distinct one-packet slots and leave room for MeshCore") {
+	Fixture f;
+	f.begin();
+	f.dispatcher.setAx25DigiRx(+[](const ax25_frame &, bool) { return true; });
+	const auto done = +[](bool, uint32_t) {};
+	CHECK(f.dispatcher.queueAx25Link(ax25Ui, sizeof(ax25Ui), done, 0, AX25_LINK_CONTEXTS));
+	CHECK(f.dispatcher.queueAx25Link(ax25Ui, sizeof(ax25Ui), done, 0, AX25_DIGI_REPLY_BASE));
+	CHECK(!f.dispatcher.queueAx25Link(ax25Ui, sizeof(ax25Ui), done, 0, AX25_DIGI_REPLY_BASE));
+	std::vector<mesh::Packet *> held;
+	while (f.pool.getFreeCount() > 5) held.push_back(f.dispatcher.obtainNewPacket());
+	CHECK(!f.dispatcher.queueAx25Link(ax25Ui, sizeof(ax25Ui), done, 0, AX25_DIGI_REFUSAL_SLOT));
+	CHECK(f.dispatcher.queueAx25Link(ax25Ui, sizeof(ax25Ui), done, 0, AX25_LINK_CONTEXTS + 2));
+	CHECK(!f.dispatcher.queueAx25Link(ax25Ui, sizeof(ax25Ui), done, 0, AX25_LINK_CONTEXTS + 3));
+	CHECK(f.pool.getFreeCount() == 4);
+	auto *meshPacket = f.packet();
+	f.dispatcher.sendPacket(meshPacket, 0);
+	CHECK(f.pool.getFreeCount() == 3);
+	for (auto *packet : held) f.dispatcher.releasePacket(packet);
+}
+
+TEST(dispatcher_segmented_cold_pool, "UNIT-AX25-DIGI-COLD", "A relay can answer before the first MeshCore packet initializes the pool") {
+	Clock clock;
+	Radio radio;
+	StaticPoolPacketManager pool;
+	test_support::Dispatcher dispatcher(radio, clock, pool);
+	dispatcher.begin();
+	dispatcher.setAx25DigiRx(+[](const ax25_frame &, bool) { return true; });
+	CHECK(pool.getFreeCount() == ZC_PACKET_QUEUE_SIZE);
+	CHECK(dispatcher.queueAx25Link(ax25Ui, sizeof(ax25Ui), +[](bool, uint32_t) {}, 0, AX25_LINK_CONTEXTS));
+	CHECK(pool.getFreeCount() == ZC_PACKET_QUEUE_SIZE - 1);
+	CHECK(dispatcher.cancelAx25LinkTx(false, AX25_LINK_CONTEXTS));
+}

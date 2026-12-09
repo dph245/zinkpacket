@@ -349,3 +349,118 @@ TEST(ax25_digi_data_failure_releases_pair, "UNIT-AX25-SEGMENT-007", "Permanent d
 		CHECK(!f.digi.up().hasRxData() && !f.digi.down().hasRxData());
 	}
 }
+
+namespace {
+struct DigiBankFixture {
+	struct Transmission {
+		uint8_t segment;
+		ax25_frame frame;
+	};
+	std::vector<Transmission> sent;
+	std::vector<uint8_t> cleared;
+	static DigiBankFixture *current;
+	Ax25Digis bank{
+		[](uint8_t segment, const ax25_frame &frame, bool, uint32_t) {
+			auto routed = frame;
+			if (segment < AX25_DIGI_SEGMENTS) {
+				current->bank[segment / 2].addPath(segment % 2, routed);
+			}
+			current->sent.push_back({segment, routed});
+			return true;
+		},
+		[](uint8_t, bool) { return true; },
+		[](uint8_t first) { current->cleared.push_back(first); },
+	};
+	DigiBankFixture() { current = this; }
+	void receive(ax25_frame_type type, uint8_t ssid, bool forward, bool command, uint32_t now)
+	{
+		auto frame = incoming(type, forward, command);
+		frame.addresses[forward ? 0 : 1].ssid = ssid;
+		CHECK(bank.receive(frame, relay, false, now));
+	}
+	void connect(uint8_t slot, uint8_t ssid, uint32_t now)
+	{
+		receive(AX25_SABM, ssid, true, true, now);
+		CHECK(sent.back().segment == 2 * slot && sent.back().frame.control.type == AX25_UA);
+		bank.txComplete(2 * slot, true, now + 1);
+		CHECK(sent.back().segment == 2 * slot + 1 && sent.back().frame.control.type == AX25_SABM);
+		bank.txComplete(2 * slot + 1, true, now + 2);
+		receive(AX25_UA, ssid, false, false, now + 3);
+		CHECK(bank[slot].up().state() == State::Up && bank[slot].down().state() == State::Up);
+	}
+};
+DigiBankFixture *DigiBankFixture::current;
+}
+
+TEST(ax25_digi_bank_capacity, "UNIT-AX25-SEGMENT-008", "Four route pairs isolate SABM repeats and refuse a fifth on the reverse path") {
+	DigiBankFixture f;
+	f.receive(AX25_SABM, 2, true, true, 1);
+	f.receive(AX25_SABM, 2, true, true, 2);
+	CHECK(f.bank.active() == 1 && f.cleared == std::vector<uint8_t>{0});
+	CHECK(f.sent.back().segment == 0 && f.sent.back().frame.control.type == AX25_UA);
+	f.bank.txComplete(0, true, 3);
+	f.bank.txComplete(1, true, 4);
+	f.receive(AX25_UA, 2, false, false, 5);
+	for (uint8_t slot = 1; slot < AX25_DIGI_CONTEXTS; ++slot) f.connect(slot, 2 + slot, 10 + 4 * slot);
+	CHECK(f.bank.active() == AX25_DIGI_CONTEXTS);
+	f.receive(AX25_SABM, 3, true, true, 32);
+	CHECK(f.sent.back().segment == 2 && f.sent.back().frame.control.type == AX25_UA);
+	f.bank.txComplete(2, true, 33);
+	CHECK(f.bank[1].down().state() == State::Up && f.cleared.size() == AX25_DIGI_CONTEXTS);
+
+	auto fifth = incoming(AX25_SABM, true, true, false);
+	fifth.addresses[0].ssid = 6;
+	CHECK(f.bank.receive(fifth, relay, false, 34));
+	const auto &dm = f.sent.back();
+	CHECK(dm.segment == AX25_DIGI_SEGMENTS && dm.frame.control.type == AX25_DM && !dm.frame.control.poll_final);
+	CHECK(dm.frame.addresses[0].ssid == 1 && dm.frame.addresses[1].ssid == 6);
+	CHECK(!dm.frame.addresses[0].address_flag && dm.frame.addresses[1].address_flag);
+	CHECK(dm.frame.addresses[2].ssid == after.ssid && dm.frame.addresses[2].address_flag);
+	CHECK(dm.frame.addresses[3].ssid == relay.ssid && dm.frame.addresses[3].address_flag);
+	CHECK(dm.frame.addresses[4].ssid == before.ssid && !dm.frame.addresses[4].address_flag);
+	CHECK(!f.bank.receive(incoming(AX25_UI, true, true), relay, false, 35));
+	for (unsigned slot = 0; slot < AX25_DIGI_CONTEXTS; ++slot) {
+		CHECK(f.bank[slot].up().state() == State::Up && f.bank[slot].down().state() == State::Up);
+	}
+}
+
+TEST(ax25_digi_bank_isolation, "UNIT-AX25-SEGMENT-009", "Backpressure, route conflicts and release stay on the original pair") {
+	DigiBankFixture f;
+	f.connect(0, 2, 1);
+	auto alternate = incoming(AX25_SABM, true, true);
+	++alternate.addresses[4].ssid;
+	CHECK(f.bank.receive(alternate, relay, false, 6));
+	CHECK(f.sent.back().segment == AX25_DIGI_SEGMENTS && f.sent.back().frame.control.type == AX25_DM);
+	CHECK(f.bank.active() == 1);
+	f.connect(1, 3, 10);
+
+	f.receive(AX25_I, 2, true, true, 16);
+	f.bank.txComplete(1, true, 17);
+	auto busy = incoming(AX25_RNR, false, false, false);
+	CHECK(f.bank.receive(busy, relay, false, 18));
+	auto second = incoming(AX25_I, true, true, false);
+	second.control.send_sequence = 1;
+	CHECK(f.bank.receive(second, relay, false, 19));
+	CHECK(f.bank[0].buffered() == 2 && f.bank[0].down().peerIsBusy());
+	CHECK(f.bank.buffered() == 2 && f.bank.nextWake(19) == Ax25Link::T2Ms);
+
+	f.receive(AX25_I, 3, true, true, 20);
+	CHECK(f.bank[1].down().dataPending() && f.bank.buffered() == 3);
+	f.bank.txComplete(3, true, 21);
+	auto ready = incoming(AX25_RR, false, false, false);
+	ready.addresses[1].ssid = 3;
+	ready.control.receive_sequence = 1;
+	CHECK(f.bank.receive(ready, relay, false, 22));
+	CHECK(f.bank[1].down().txAcknowledged() == 1 && f.bank[1].buffered() == 0);
+	CHECK(f.bank[0].buffered() == 2 && f.bank[0].down().txAcknowledged() == 0);
+
+	f.receive(AX25_DISC, 3, true, true, 23);
+	f.bank.txComplete(2, true, 24);
+	f.bank.txComplete(3, true, 25);
+	f.receive(AX25_UA, 3, false, false, 26);
+	CHECK(f.bank.active() == 1 && f.bank.buffered() == 2);
+	CHECK(f.cleared.size() == 3 && f.cleared.back() == 2);
+	f.connect(1, 4, 27);
+	CHECK(f.bank[0].buffered() == 2 && f.bank[1].buffered() == 0);
+	CHECK(f.cleared.back() == 2);
+}

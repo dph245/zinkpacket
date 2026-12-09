@@ -7,8 +7,8 @@
 // Only the radio boundary carries the original full VIA list.
 class Ax25Digi {
 public:
-	Ax25Digi(Ax25Link::Send send, Ax25Link::Cancel cancel)
-		: upstream(send, cancel, Upstream), downstream(send, cancel, Downstream)
+	Ax25Digi(Ax25Link::Send send, Ax25Link::Cancel cancel, uint8_t firstSegment = 0)
+		: upstream(send, cancel, firstSegment), downstream(send, cancel, firstSegment + 1)
 	{}
 
 	bool receive(const ax25_frame &frame, const ax25_address &digi, bool extended, uint32_t now);
@@ -20,11 +20,16 @@ public:
 	bool active() const { return inUse; }
 	const Ax25Link &up() const { return upstream; }
 	const Ax25Link &down() const { return downstream; }
+	unsigned buffered() const;
 
 private:
+	friend class Ax25Digis;
 	enum Segment : uint8_t { Upstream, Downstream, Unmatched };
 	Segment match(const ax25_frame &frame) const;
-	bool start(const ax25_frame &frame, const ax25_address &digi);
+	static int nextHop(const ax25_frame &frame, const ax25_address &digi);
+	bool sameEndpoints(const ax25_frame &frame) const;
+	bool matches(const ax25_frame &frame, const ax25_address &digi) const;
+	void start(const ax25_frame &frame, uint8_t first);
 	void advance(uint32_t now);
 	struct Release {
 		uint32_t started = 0, attempted = 0;
@@ -40,4 +45,31 @@ private:
 	Release upstreamRelease, downstreamRelease;
 	bool forwardPending = false;
 	uint32_t forwardAttempted = 0;
+};
+
+
+// The mesh thread owns all routed pairs and the single refusal slot.
+class Ax25Digis {
+public:
+	using ClearReplies = void (*)(uint8_t);
+	Ax25Digis(Ax25Link::Send send, Ax25Link::Cancel cancel, ClearReplies clearReplies)
+		: pairs{{send, cancel, 0}, {send, cancel, 2}, {send, cancel, 4}, {send, cancel, 6}},
+		  send(send), clearReplies(clearReplies)
+	{}
+
+	bool receive(const ax25_frame &frame, const ax25_address &digi, bool extended, uint32_t now);
+	void txComplete(uint8_t segment, bool sent, uint32_t now);
+	void expire(uint32_t now);
+	uint32_t nextWake(uint32_t now) const;
+	unsigned active() const;
+	unsigned buffered() const;
+	const Ax25Digi &operator[](unsigned slot) const { return pairs[slot]; }
+
+private:
+	void refuse(const ax25_frame &frame, unsigned split) const;
+	void retire(const Ax25Digi &pair) const;
+
+	Ax25Digi pairs[AX25_DIGI_CONTEXTS];
+	Ax25Link::Send send;
+	ClearReplies clearReplies;
 };

@@ -402,11 +402,14 @@ A Companion with the AX.25 link capability also has these local commands.
 | --- | --- |
 | `get ax25.digi.mode` | Shows `transparent` or `intelligent`. |
 | `set ax25.digi.mode transparent\|intelligent` | Selects the runtime mode. At boot it is `transparent`. Set the relay callsign with `set ax25.digi CALL[-SSID]`. |
-| `get ax25.digi.link` | Shows whether a segmented pair is active, both segment states and completed downstream command attempts. |
+| `get ax25.digi.links` | Shows active segmented pairs, capacity and occupied data buffers across all pairs. |
+| `get ax25.digi.link [1-4]` | Shows endpoint callsigns, both states, downstream command attempts and occupied buffers for one pair. Omitting the slot selects 1. |
 
-Intelligent mode handles one segmented modulo-8 link pair. Each direction
-forwards I frames in sequence and signals receive busy if its mailbox
-fills. The mode and relay callsign can be changed once the pair is down.
+Intelligent mode handles up to four segmented modulo-8 link pairs.
+Each direction forwards I frames in sequence and signals receive busy
+if its mailbox fills. A fifth explicit VIA connection is refused. The
+relay returns DM when its shared refusal slot is available.
+The mode and relay callsign can be changed once all pairs are down.
 UI frames still use transparent forwarding.
 KISS hosts can supply the VIA path when originating AX.25 frames. The
 existing AX.25 TX size limit applies.

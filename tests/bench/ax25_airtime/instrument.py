@@ -117,8 +117,7 @@ void ax25BenchReport(char *reply, size_t length, unsigned total, bool idle, bool
 		const bool idle = companion_mesh.ax25TxIdle() &&
 			ax25_links.nextWake(now) == Ax25Link::NoWake &&
 			ax25_digi.nextWake(now) == Ax25Link::NoWake;
-		const bool buffered = ax25_digi.up().hasRxData() || ax25_digi.up().dataPending() ||
-			ax25_digi.down().hasRxData() || ax25_digi.down().dataPending();
+		const bool buffered = ax25_digi.buffered() != 0;
 		mesh::ax25BenchReport(reply, CLI_REPLY_SIZE, companion_mesh.getTotalAirTime(), idle, buffered);
 		return true;
 	}

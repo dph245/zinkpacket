@@ -261,7 +261,12 @@ class Dispatcher {
     Ax25TxDone done;
     uint32_t enqueued, lifetime;
   };
-  Ax25LinkTx ax25_link_tx[AX25_TX_CONTEXTS]{};
+#if defined(CONFIG_ZEPHCORE_AX25_LINK)
+  static constexpr unsigned ax25_tx_contexts = AX25_TX_CONTEXTS;
+#else
+  static constexpr unsigned ax25_tx_contexts = AX25_LINK_CONTEXTS;
+#endif
+  Ax25LinkTx ax25_link_tx[ax25_tx_contexts]{};
   bool (*ax25_digi_rx)(const ax25_frame&, bool) = nullptr;  // ZEPHCORE: optional segment owner
   Ax25LinkTx* findAx25LinkTx(Packet* packet);
   bool queueAx25Frame(const uint8_t* frame, size_t length, void (*done)(bool, uint32_t), uint32_t lifetime = 0, uint8_t slot = 0);

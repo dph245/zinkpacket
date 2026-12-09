@@ -25,12 +25,12 @@
 ## Radio
 
 - ZInkPacket Companion AX.25 profiles can select intelligent digipeating
-  with `set ax25.digi.mode intelligent`. It can open one upstream and
-  downstream link pair independently, forward I frames in both
-  directions and apply backpressure with RNR/RR. Transparent digipeating
-  is the boot default.
-  A terminal data error releases both segments and frees their buffers
-  for a fresh connection. [Sprint 17](../docs/ZINKPACKET_SPRINT_17.md)
+  with `set ax25.digi.mode intelligent`. Up to four segmented link
+  pairs can carry I frames in both directions. Each pair has its own
+  flow control and disconnects independently. Additional connects are
+  refused at capacity. Transparent digipeating is the boot default.
+  A terminal data error releases both segments of the affected pair and
+  frees their buffers. [Sprint 19](../docs/ZINKPACKET_SPRINT_19.md)
 
 - `set radio.txband` configures one regional TX band and airtime limit per
   radio for MeshCore and AX.25. AX.25 is available on radio presets supported
