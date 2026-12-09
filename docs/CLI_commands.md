@@ -408,6 +408,9 @@ A Companion with the AX.25 link capability also has these local commands.
 | `set ax25.digi.idle SECONDS\|off` | Sets the runtime T3 interval for each established relay segment. A quiet segment sends an RR/P or RNR/P and checks for Final using T1/N2. A terminal failure closes both segments. `off` disables the idle enquiries. |
 | `get ax25.digi.maxframe` | Shows the configured MAXFRAME for intelligent relay segments. The boot default is 1. |
 | `set ax25.digi.maxframe 1-7` | Sets the runtime window for each intelligent relay segment while all pairs are down. Each segment tracks and recovers its own outstanding frames. |
+| `get ax25.digi.adaptive` | Shows the intelligent relay adaptation policy. The boot default is `off`. |
+| `set ax25.digi.adaptive off\|t1\|maxframe\|both` | Selects data T1 or window adaptation while all relay pairs are down. Each segment adapts independently. Use `off` or `t1` for the manually configured relay window. |
+| `get ax25.digi.stats [pair]` | Shows smoothed RTT, data T1, effective MAXFRAME, acknowledged I frames and I-frame retransmissions for both segments of relay pair 1–8. Pair 1 is the default. |
 
 Intelligent mode handles up to eight segmented modulo-8 link pairs.
 Each direction forwards I frames in sequence and signals receive busy
@@ -443,7 +446,9 @@ a UART text console.
 | `ax25 disconnect [channel]` | Queues DISC for that slot’s connected peer. |
 | `ax25 sendhex [channel] HEX` | Queues 1–60 data bytes as pairs of hexadecimal digits, up to the slot's transmit window. The boot default is one frame. |
 | `ax25 read [channel]` | Consumes up to 60 received bytes as `more=0 data=HEX` or `more=1 data=HEX`. Repeat while `more=1`. Unread data remain available after release until the next setup on the channel or local address configuration. Returns `empty` when no frame is waiting. |
-| `get ax25.data [channel]` | Shows modulo-8 V(S), V(A) and V(R), pending data, peer busy state and data counters. |
+| `get ax25.data [channel]` | Shows modulo-8 V(S), V(A) and V(R), pending data, peer busy state and data counters, including acknowledged I frames, smoothed RTT, data T1 and effective MAXFRAME. The two time values are in milliseconds. RTT zero means no sample. |
+| `get ax25.adaptive` | Shows the local endpoint adaptation policy. The boot default is `off`. |
+| `set ax25.adaptive off\|t1\|maxframe\|both` | Selects data T1 or window adaptation while all local links are down. With window adaptation enabled, an explicit WA8DED `O1`–`O7` on a data channel sets its manual window through release. Channel 0 continues to configure the manual default. |
 | `get ax25.txpool` | Shows total use of the 48-entry AX.25 TX pool and use of the 24 entries shared beyond each segment's guaranteed entry. |
 
 The optional channel is 1–8 and defaults to 1. In WA8DED, `Y` reports

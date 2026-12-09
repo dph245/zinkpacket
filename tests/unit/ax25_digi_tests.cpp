@@ -930,3 +930,23 @@ TEST(ax25_digi_t3_during_recovery, "UNIT-AX25-SEGMENT-018", "A short T3 permits 
 		CHECK(f.sent.size() == before + 1 && f.bank.active() == 1);
 	}
 }
+
+TEST(ax25_digi_adapts_per_segment, "UNIT-AX25-SEGMENT-022", "Only the relay segment with clean I-frame acknowledgments raises its window") {
+	DigiBankFixture f;
+	f.bank.setAdaptation(Ax25Link::Adaptation::Both);
+	f.connect(0, 2, 1);
+	const auto &pair = f.bank[0];
+	for (unsigned i = 0; i < 8; ++i) {
+		const auto now = 10 + i * 800;
+		auto frame = incoming(AX25_I, true, true, false);
+		frame.control.send_sequence = i;
+		CHECK(f.bank.receive(frame, relay, false, now));
+		f.bank.txComplete(1, true, now + 100);
+		auto rr = incoming(AX25_RR, false, false, false);
+		rr.control.receive_sequence = (i + 1) & 7;
+		CHECK(f.bank.receive(rr, relay, false, now + 600));
+	}
+	CHECK(pair.down().maxFrame() == 2 && pair.down().smoothedRttMs() == 500 && pair.down().dataAcknowledged() == 8);
+	CHECK(pair.up().maxFrame() == 1 && pair.up().dataT1Ms() == Ax25Link::T1Ms && pair.up().dataAcknowledged() == 0);
+	CHECK(f.txPool.used() == 0);
+}

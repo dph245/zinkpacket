@@ -763,3 +763,83 @@ TEST(ax25_link_t3_silent, "UNIT-AX25-LINK-013", "A queued T3 poll uses N2 retrie
 	}
 	CHECK(a.state() == State::Down && a.result() == Result::Timeout && a.nextWake(now, interval) == Ax25Link::NoWake);
 }
+
+TEST(ax25_adaptive_data_recovery, "UNIT-AX25-LINK-014", "Adaptive data T1 and MAXFRAME use clean ACKs, back off on loss and retain the accepted window") {
+	TestLink f(true);
+	CHECK(f.adaptation() == Ax25Link::Adaptation::Off && f.dataT1Ms() == Ax25Link::T1Ms);
+	f.setAdaptation(Ax25Link::Adaptation::Both);
+	uint32_t now = UINT32_MAX - 100;
+	for (unsigned i = 0; i < 8; ++i) {
+		CHECK(f.maxFrame() == 1 && f.sendData(payload, sizeof(payload)));
+		f.txComplete(true, now);
+		f.receive(supervisory(AX25_RR, (i + 1) & 7), now + 500);
+		now += 800;
+	}
+	CHECK(f.dataAcknowledged() == 8 && f.smoothedRttMs() == 500 && f.maxFrame() == 2);
+	CHECK(f.dataT1Ms() == Ax25Link::MinAdaptiveT1Ms);
+	CHECK(f.sendData(payload, sizeof(payload)) && f.sendData(payload, sizeof(payload)));
+	f.txComplete(true, now);
+	f.txComplete(true, now + 50);
+	CHECK(f.txOutstanding() == 2 && f.remaining(now + 50) == 2950);
+	f.expire(now + 2999);
+	CHECK(!f.waitingForTx());
+	f.expire(now + 3000);
+	CHECK(outgoing.back().control.type == AX25_RR && outgoing.back().control.poll_final);
+	CHECK(f.maxFrame() == 1 && f.txBuffered() == 2 && f.dataT1Ms() == 6000);
+	CHECK(!f.sendData(payload, sizeof(payload)));
+	f.txComplete(true, now + 3100);
+	CHECK(f.remaining(now + 3100) == 6000);
+	f.receive(supervisory(AX25_RR, 1, true), now + 3300);
+	CHECK(outgoing.back().control.type == AX25_I && outgoing.back().control.send_sequence == 1);
+	f.txComplete(true, now + 3400);
+	f.receive(supervisory(AX25_RR, 2), now + 3500);
+	CHECK(f.dataAcknowledged() == 10 && f.smoothedRttMs() == 500 && f.dataRepeated() == 1);
+	CHECK(f.maxFrame() == 1 && f.txBuffered() == 0 && txPool.used() == 0);
+}
+
+TEST(ax25_manual_window_rtt, "UNIT-AX25-LINK-015", "Manual MAXFRAME overrides automatic sizing and cumulative ACKs still measure RTT") {
+	TestLink f(true);
+	f.setAdaptation(Ax25Link::Adaptation::MaxFrame);
+	f.setMaxFrame(7);
+	CHECK(f.maxFrame() == 7 && f.configuredMaxFrame() == 7);
+	CHECK(f.sendData(payload, sizeof(payload)) && f.sendData(payload, sizeof(payload)));
+	f.txComplete(true, 100);
+	f.txComplete(true, 500);
+	f.receive(supervisory(AX25_RR, 2), 1500);
+	CHECK(f.dataAcknowledged() == 2 && f.smoothedRttMs() == 1000 && f.dataT1Ms() == Ax25Link::T1Ms);
+
+	CHECK(f.sendData(payload, sizeof(payload)));
+	f.txComplete(true, 1600);
+	f.receive(supervisory(AX25_RNR, 2), 1800);
+	f.receive(supervisory(AX25_RR, 3), 2000);
+	CHECK(f.maxFrame() == 7 && f.dataAcknowledged() == 3 && f.smoothedRttMs() == 1000);
+	CHECK(f.disconnect());
+	f.txComplete(true, 2100);
+	CHECK(f.remaining(2100) == Ax25Link::T1Ms);
+	f.receive(inbound(AX25_UA, false, true), 2200);
+	CHECK(f.state() == State::Down && txPool.used() == 0);
+	f.receive(inbound(AX25_SABM, true, true), 2300);
+	f.txComplete(true, 2400);
+	CHECK(f.state() == State::Up && f.maxFrame() == 1 && f.smoothedRttMs() == 0);
+}
+
+TEST(ax25_adaptive_t1_only, "UNIT-AX25-LINK-016", "T1-only policy leaves manual MAXFRAME intact and bounds recovery backoff") {
+	TestLink f(true);
+	f.setAdaptation(Ax25Link::Adaptation::T1);
+	f.setMaxFrame(2);
+	CHECK(f.sendData(payload, sizeof(payload)));
+	f.txComplete(true, 100);
+	f.receive(supervisory(AX25_RR, 1), 8100);
+	CHECK(f.dataAcknowledged() == 1 && f.smoothedRttMs() == 8000);
+	CHECK(f.dataT1Ms() == 24000 && f.maxFrame() == 2);
+	CHECK(f.sendData(payload, sizeof(payload)));
+	f.txComplete(true, 8200);
+	f.expire(32199);
+	CHECK(!f.waitingForTx());
+	f.expire(32200);
+	CHECK(f.waitingForTx() && f.dataT1Ms() == Ax25Link::MaxAdaptiveT1Ms);
+	f.txComplete(true, 32300);
+	CHECK(f.remaining(32300) == Ax25Link::MaxAdaptiveT1Ms);
+	f.receive(supervisory(AX25_RNR, 1, true), 32400);
+	CHECK(f.maxFrame() == 2 && f.txOutstanding() == 1);
+}

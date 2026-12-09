@@ -65,6 +65,11 @@
   Explicit VIA paths can combine intelligent and transparent relays.
   [Sprint 29](../docs/ZINKPACKET_SPRINT_29.md)
 
+- Endpoints and intelligent relays report RTT, acknowledged I frames
+  and retransmissions per segment. Data T1 and MAXFRAME adaptation
+  can be enabled independently. Both are off at boot.
+  [Sprint 30](../docs/ZINKPACKET_SPRINT_30.md)
+
 - `set radio.txband` configures one regional TX band and airtime limit per
   radio for MeshCore and AX.25. AX.25 is available on radio presets supported
   by the hardware. The optional TX band is off by default.

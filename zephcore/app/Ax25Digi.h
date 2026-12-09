@@ -76,6 +76,8 @@ public:
 	uint32_t getT3Interval() const { return t3Interval; }
 	uint8_t maxFrame() const { return pairs[0].upstream.defaultWindow; }
 	void setMaxFrame(uint8_t window);
+	Ax25Link::Adaptation adaptation() const { return pairs[0].upstream.adaptation(); }
+	void setAdaptation(Ax25Link::Adaptation mode);
 	const Ax25Digi &operator[](unsigned slot) const { return pairs[slot]; }
 
 private:

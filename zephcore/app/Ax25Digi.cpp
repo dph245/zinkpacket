@@ -382,3 +382,11 @@ void Ax25Digis::setMaxFrame(uint8_t window)
 		pair.upstream.defaultWindow = pair.downstream.defaultWindow = window;
 	}
 }
+
+void Ax25Digis::setAdaptation(Ax25Link::Adaptation mode)
+{
+	for (auto &pair : pairs) {
+		pair.upstream.setAdaptation(mode);
+		pair.downstream.setAdaptation(mode);
+	}
+}
