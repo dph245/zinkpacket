@@ -27,6 +27,7 @@ public:
 };
 
 Ax25Links *activeLinks;
+unsigned availableBlocks;
 std::vector<uint8_t> radio;
 const ax25_address local{{'L','O','C'}, 3, 1, false};
 const ax25_address peer{{'P','E','E','R'}, 4, 2, false};
@@ -41,8 +42,9 @@ struct Fixture {
 		return true;
 	}, [](uint8_t, bool) { return true; }};
 	Ax25Link &link = links[0];
-	Wa8dedHost host{stream, links, [](const ax25_address &address) { return activeLinks->configure(address); }};
-	Fixture() { activeLinks = &links; radio.clear(); }
+	Wa8dedHost host{stream, links, [](const ax25_address &address) { return activeLinks->configure(address); },
+		[]() { return availableBlocks; }};
+	Fixture() { activeLinks = &links; availableBlocks = 256; radio.clear(); }
 	void feed(std::initializer_list<uint8_t> bytes) {
 		stream.in.insert(stream.in.end(), bytes);
 		host.poll(100);
@@ -104,7 +106,7 @@ TEST(wa8ded_boot, "UNIT-WA8DED-001", "Fragmented startup and WA8DED status, norm
 	f.feed({'G'});
 	f.reply({0, 0});
 	f.cmd(255, "G");
-	f.reply(255, 2, "INVALID CHANNEL");
+	f.reply({255, 0});
 	f.cmd(0, "L");
 	f.reply(0, 1, "0 0");
 	f.cmd(1, "L");
@@ -251,7 +253,7 @@ TEST(wa8ded_data, "UNIT-WA8DED-003", "Binary data remain opaque and one write re
 	CHECK(radio.size() == 22 && radio[15] == 0xf0);
 	CHECK(radio[16] == 0 && radio[17] == 0x1b && radio[18] == 0xc0 && radio[19] == 0xff);
 	f.cmd(0, "@B");
-	f.reply(0, 1, "0");
+	f.reply(0, 1, "256");
 	f.feed({1, 0, 0, 'X'});
 	f.reply(1, 2, "TNC BUSY - LINE IGNORED");
 }
@@ -431,9 +433,10 @@ TEST(wa8ded_independent_channels, "UNIT-WA8DED-009", "Status and connected data 
 	f.feed({1, 0, 0, 'X'});
 	f.reply({1, 0});
 	f.cmd(1, "@B");
-	f.reply(1, 1, "0");
+	f.reply(1, 1, "256");
+	availableBlocks = 80;
 	f.cmd(0, "@B");
-	f.reply(0, 1, "255");
+	f.reply(0, 1, "80");
 	f.cmd(1, "D");
 	f.reply({1, 0});
 	f.links[0].txComplete(true, 100);
@@ -602,4 +605,110 @@ TEST(wa8ded_monitor_overflow, "UNIT-WA8DED-015", "Full monitor FIFO preserves ad
 	}
 	f.cmd(0, "G");
 	f.reply({0, 0});
+}
+
+TEST(wa8ded_extended_poll, "UNIT-WA8DED-016", "Extended poll lists monitor, status and unread data without consuming them") {
+	Fixture f;
+	f.enter();
+	CHECK(f.links.configure(local));
+	f.cmd(255, "G");
+	f.reply({255, 0});
+	f.cmd(255, "G1");
+	f.reply(255, 2, "INVALID CHANNEL");
+	f.feed({255, 255, 1, 0, 'G'});
+	f.reply(255, 2, "INVALID CHANNEL");
+	f.cmd(5, "I PROBE");
+	f.reply(5, 2, "INVALID CHANNEL");
+	f.cmd(0, "I");
+	f.reply(0, 1, "LOC-1");
+
+	f.cmd(2, "C PEER-2");
+	f.reply({2, 0});
+	f.links[1].txComplete(true, 101);
+	f.incoming(AX25_UA, false);
+	const uint8_t payload[] = {'A'};
+	f.incoming(AX25_I, true, payload, sizeof(payload));
+	f.cmd(0, "M UC");
+	f.reply({0, 0});
+	ax25_frame ui{};
+	ui.address_count = 2;
+	ui.addresses[0] = local;
+	ui.addresses[1] = peer;
+	ui.control.type = AX25_UI;
+	ui.information = payload;
+	ui.information_length = sizeof(payload);
+	f.host.observeFrame(ui, false);
+	f.cmd(255, "G");
+	f.reply({255, 1, 1, 3, 0});
+	f.cmd(2, "G1");
+	f.reply(2, 3, "(2) CONNECTED to PEER-2");
+	f.cmd(0, "G");
+	f.reply(0, 5, "fm PEER-2 to LOC-1 ctl UI rx");
+	f.cmd(255, "G");
+	f.reply({255, 1, 1, 3, 0});
+	f.cmd(2, "G0");
+	f.reply({2, 7, 0, 'A'});
+	f.cmd(255, "G");
+	f.reply({255, 1, 1, 0});
+	f.cmd(0, "G");
+	f.reply({0, 6, 0, 'A'});
+	f.cmd(255, "G");
+	f.reply({255, 0});
+}
+
+TEST(wa8ded_connect_text, "UNIT-WA8DED-017", "CTEXT survives disabling and host exit and is sent after incoming UA once") {
+	for (const auto *mode : {"U0", "U1", "U2"}) {
+		Fixture f;
+		f.enter();
+		CHECK(f.links.configure(local));
+		f.cmd(0, "U");
+		f.reply(0, 1, "");
+		f.cmd(0, "U 1 Welcome to LOC-1");
+		f.reply({0, 0});
+		f.cmd(0, "U0");
+		f.reply({0, 0});
+		f.cmd(0, "U 0 changed");
+		f.reply(0, 2, "INVALID PARAMETER");
+		f.cmd(0, "U12");
+		f.reply(0, 2, "INVALID PARAMETER");
+		f.cmd(0, "U");
+		f.reply(0, 1, "Welcome to LOC-1");
+		f.cmd(0, mode);
+		f.reply({0, 0});
+		f.cmd(0, "JHOST0");
+		f.reply({0, 0});
+
+		f.incoming(AX25_SABM, true);
+		f.host.sendConnectTexts();
+		CHECK(radio[14] == 0x73 && !f.link.dataPending());
+		f.link.txComplete(true, 101);
+		f.host.observeLinks();
+		f.host.sendConnectTexts();
+		if (mode[1] == '0') CHECK(!f.link.dataPending() && radio[14] == 0x73);
+		else {
+			CHECK(f.link.dataPending() && radio[14] == 0 && radio[15] == 0xf0);
+			CHECK(std::string(radio.begin() + 16, radio.end() - 2) == "Welcome to LOC-1");
+			f.link.txComplete(true, 102);
+			f.incoming(AX25_RR, false, nullptr, 0, 0, peer, 1, false);
+		}
+		f.host.sendConnectTexts();
+		CHECK(!f.link.dataPending());
+		f.incoming(AX25_SABM, true);
+		f.link.txComplete(true, 103);
+		f.host.observeLinks();
+		f.host.sendConnectTexts();
+		CHECK(radio[14] == 0x73 && !f.link.dataPending());
+	}
+
+	Fixture f;
+	f.enter();
+	CHECK(f.links.configure(local));
+	f.cmd(0, "U1 Welcome");
+	f.reply({0, 0});
+	f.cmd(1, "C PEER-2");
+	f.reply({1, 0});
+	f.link.txComplete(true, 101);
+	f.incoming(AX25_UA, false);
+	f.host.sendConnectTexts();
+	CHECK(!f.link.dataPending() && radio[14] == 0x3f);
 }

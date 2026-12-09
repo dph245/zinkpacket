@@ -359,6 +359,14 @@ ownership, and reports transmission at TX_DONE with the final VIA
 bits. The monitor copies decoded frames and publishes them only
 in response to host polls on channel 0. A full FIFO drops new
 observations and retains any payload already announced to the host.
+WA8DED `G` on channel 255 lists the channels with pending monitor data,
+link status or connected data. The subsequent polls consume those
+records on their usual channels. `@B` reports available storage in
+the shared packet pool in legacy 32-byte units.
+The adapter holds one connect text in RAM. An enabled greeting is
+queued as connected data after the UA for a new incoming link has
+completed. `JHOST0` preserves this text and its mode within the
+WA8DED session.
 The UART stays in transparent KISS mode by default.
 
 The Dispatcher runs a tight loop:

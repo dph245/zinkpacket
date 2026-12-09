@@ -24,6 +24,9 @@
   `M UISC` enables the WA8DED monitor. Channel 0 shows AX.25 receive and
   transmit frames, including VIA paths, sequence numbers and payloads.
   [Sprint 21](../docs/ZINKPACKET_SPRINT_21.md)
+  WA8DED supports connect text through `U`, the extended pending-channel
+  poll on channel 255 and free packet-pool reporting through `@B`.
+  [Sprint 22](../docs/ZINKPACKET_SPRINT_22.md)
 
 - AX.25 waits for on-air UA completion before reporting an incoming
   connection. The reply deadline only cancels queued UA frames. Stations

@@ -37,8 +37,8 @@ dient `JHOST0`. Nach dem Verbindungsabbau und Beenden des Hosts stellt
 
 Der TNC liefert Linkmeldungen mit Antwortcode 3 und binäre Nutzdaten
 mit Antwortcode 7 auf Polling. Kanal 0 verarbeitet globale Abfragen.
-Der erweiterte Poll auf Kanal 255 meldet einen ungültigen Kanal, damit
-XPacket den klassischen Poll nutzt. Im WA8DED-Modus gehört AX.25 dem
+Der erweiterte Poll auf Kanal 255 wurde ab
+[Sprint 22](ZINKPACKET_SPRINT_22.md) unterstützt. Im WA8DED-Modus gehört AX.25 dem
 Firmware-Link-Layer, einschließlich der Zeit vor dem Setzen eines
 Rufzeichens. Transparente KISS-Sendeaufträge über BLE werden in dieser
 Zeit abgewiesen.

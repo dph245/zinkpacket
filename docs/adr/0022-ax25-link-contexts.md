@@ -32,6 +32,11 @@ FIFO is full. A header that advertises a payload keeps its entry until
 the host polls that payload. Monitoring shares neither the packet pool
 nor the receive mailbox of a connected channel.
 
+Extended channel 255 reports pending queues for channels 0 through 4
+without reserving a link or consuming any queued record. `@B` reads
+the shared packet pool in legacy 32-byte units. The optional connect
+text uses an existing I-frame window after an incoming UA completes.
+
 ## Consequences
 
 The endpoint needs no heap for its data path. A busy peer can occupy its

@@ -461,6 +461,18 @@ pending, and code 6 the byte-counted payload on the next data poll.
 `L` on channel 0 reports the number of pending monitor frames.
 See [Sprint 21](ZINKPACKET_SPRINT_21.md) for the header format and test results.
 
+| WA8DED host command | Effect |
+|---|---|
+| `U` | Read the stored connect text. |
+| `U 0` | Disable delivery and keep the text in RAM. |
+| `U 1 [text]`, `U 2 [text]` | Enable the text for new incoming links after UA completion. An optional text replaces the stored text, up to 120 bytes. The historical terminal-only `//Q` action is outside this host adapter. |
+| `G` on channel 255 | Return the pending channel list. Code 1 carries binary channel numbers plus one, terminated by zero. Code 0 indicates an empty list. Poll those channels for their records. |
+| `@B` | Read shared free packet-pool storage as a decimal count of legacy 32-byte blocks. |
+
+Set the XPacket TNC channel count to at most four. XPacket probes
+successively higher channels with `I` and stops at `INVALID CHANNEL`.
+See [Sprint 22](ZINKPACKET_SPRINT_22.md) for protocol sources and radio tests.
+
 Link state and the local callsign are volatile.
 See [Sprint 8](ZINKPACKET_SPRINT_8.md) for ownership and [Sprint 9](ZINKPACKET_SPRINT_9.md) for data transfer.
 
