@@ -979,20 +979,33 @@ static void ax25_digi_completed(bool sent, uint32_t now);
 
 namespace {
 bool ax25_digi_intelligent;
-extern Ax25Digi ax25_digi;
-Ax25Digi ax25_digi([](uint8_t segment, const ax25_frame &frame, bool tracked, uint32_t lifetime) {
+extern Ax25Digis ax25_digi;
+Ax25Digis ax25_digi([](uint8_t segment, const ax25_frame &frame, bool tracked, uint32_t lifetime) {
 	static constexpr void (*callbacks[])(bool, uint32_t) = {
-		ax25_digi_completed<0>, ax25_digi_completed<1>,
+		ax25_digi_completed<0>, ax25_digi_completed<1>, ax25_digi_completed<2>, ax25_digi_completed<3>,
+		ax25_digi_completed<4>, ax25_digi_completed<5>, ax25_digi_completed<6>, ax25_digi_completed<7>,
 	};
 	auto routed = frame;
-	ax25_digi.addPath(segment, routed);
+	uint8_t slot = AX25_DIGI_REFUSAL_SLOT;
+	void (*done)(bool, uint32_t) = +[](bool, uint32_t) {};
+	if (segment < AX25_DIGI_SEGMENTS) {
+		ax25_digi[segment / 2].addPath(segment % 2, routed);
+		if (tracked) {
+			slot = AX25_LINK_CONTEXTS + segment;
+			done = callbacks[segment];
+		} else {
+			slot = AX25_DIGI_REPLY_BASE + segment;
+		}
+	}
 	uint8_t bytes[MAX_PACKET_PAYLOAD];
 	size_t length;
 	return ax25_encode(&routed, bytes, sizeof(bytes), &length) == AX25_OK &&
-		companion_mesh.queueAx25Link(bytes, length, tracked ? callbacks[segment] : nullptr,
-					    lifetime, AX25_LINK_CONTEXTS + segment);
+		companion_mesh.queueAx25Link(bytes, length, done, lifetime, slot);
 }, [](uint8_t segment, bool queuedOnly) {
 	return companion_mesh.cancelAx25LinkTx(queuedOnly, AX25_LINK_CONTEXTS + segment);
+}, [](uint8_t firstSegment) {
+	companion_mesh.cancelAx25LinkTx(false, AX25_DIGI_REPLY_BASE + firstSegment);
+	companion_mesh.cancelAx25LinkTx(false, AX25_DIGI_REPLY_BASE + firstSegment + 1);
 });
 } // namespace
 
@@ -1128,11 +1141,33 @@ static bool ax25_link_cli(const char *line, char *reply)
 		strcpy(reply, ax25_digi_intelligent ? "> intelligent" : "> transparent");
 		return true;
 	}
-	if (strcmp(line, "get ax25.digi.link") == 0) {
+	if (strcmp(line, "get ax25.digi.links") == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "active=%u capacity=%u buffers=%u",
+			 ax25_digi.active(), (unsigned)AX25_DIGI_CONTEXTS, ax25_digi.buffered());
+		return true;
+	}
+	constexpr char getDigiLink[] = "get ax25.digi.link";
+	if (strncmp(line, getDigiLink, sizeof(getDigiLink) - 1) == 0 &&
+	    (!line[sizeof(getDigiLink) - 1] || line[sizeof(getDigiLink) - 1] == ' ')) {
+		unsigned slot = 0;
+		const char *arg = line + sizeof(getDigiLink) - 1;
+		if (*arg) {
+			++arg;
+			if (*arg < '1' || *arg > '0' + AX25_DIGI_CONTEXTS || arg[1]) {
+				strcpy(reply, "Usage: get ax25.digi.link [1-4]");
+				return true;
+			}
+			slot = *arg - '1';
+		}
 		static const char *const states[] = {"down", "connecting", "up", "disconnecting", "accepting", "releasing"};
-		snprintf(reply, CLI_REPLY_SIZE, "active=%u up=%s down=%s attempts=%u",
-			 (unsigned)ax25_digi.active(), states[(unsigned)ax25_digi.up().state()],
-			 states[(unsigned)ax25_digi.down().state()], ax25_digi.down().attempts());
+		const auto &pair = ax25_digi[slot];
+		const auto &from = pair.down().localAddress();
+		const auto &to = pair.up().localAddress();
+		snprintf(reply, CLI_REPLY_SIZE, "active=%u up=%s down=%s attempts=%u from=%.*s-%u to=%.*s-%u buffers=%u",
+			 (unsigned)pair.active(), states[(unsigned)pair.up().state()],
+			 states[(unsigned)pair.down().state()], pair.down().attempts(),
+			 (int)from.callsign_length, from.callsign, (unsigned)from.ssid,
+			 (int)to.callsign_length, to.callsign, (unsigned)to.ssid, pair.buffered());
 		return true;
 	}
 	constexpr char setDigiMode[] = "set ax25.digi.mode ";

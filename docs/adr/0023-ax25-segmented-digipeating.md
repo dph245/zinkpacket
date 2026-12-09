@@ -59,3 +59,19 @@ starts. Each segment independently uses the normal DISC poll, UA or
 DM, and T1/N2 rules. A temporarily full shared TX queue can delay
 admission of either DISC by at most T1. The path is available for a new
 SABM once both release operations have completed or timed out.
+
+## Sprint 19 amendment
+
+Allocate four static relay pairs independently of the four local
+endpoint links. Look up an active pair before opening a new one.
+Match both endpoint callsigns including SSID and the full directed
+VIA list. One address pair owns one path at a time. Refuse a fifth
+pair or a competing path for the same endpoints with a reversed
+DM, preserving Final. The one refusal slot is shared among rejected
+requests and expires with the reply window.
+
+Each segment has independent tracked and response TX slots. A
+queued supervisory response follows the shared radio schedule.
+Reply slots are cleared when a pair retires or its slot is reused.
+Relay admission leaves four packets available in the shared pool.
+The additional relay tracking is built with the AX.25 Link capability.

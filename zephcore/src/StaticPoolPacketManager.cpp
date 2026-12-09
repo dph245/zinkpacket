@@ -79,7 +79,7 @@ int  StaticPoolPacketManager::getOutboundTotal() const {
 }
 
 int StaticPoolPacketManager::getFreeCount() const {
-  return unused.count();
+  return initialized ? unused.count() : POOL_SIZE;  // ZEPHCORE: all slots are free before first allocation.
 }
 
 mesh::Packet* StaticPoolPacketManager::getOutboundByIdx(int i) {

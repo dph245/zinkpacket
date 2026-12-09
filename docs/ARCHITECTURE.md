@@ -279,10 +279,17 @@ reception. Only the addressed endpoint participates in link control.
 See [ADR 0021](adr/0021-ax25-connected-digipeating.md).
 
 On a Companion with the AX.25 link capability, intelligent mode can own
-one explicitly routed modulo-8 pair in addition to the four local
-endpoint links. It sends a local upstream UA and starts a separate
-downstream setup after the UA transmits. Each segment retains the two
-original endpoint callsigns and emits the full directed VIA list with H
+four explicitly routed modulo-8 pairs in addition to the four local
+endpoint links. A live pair matches both callsigns and SSIDs and the
+full directed VIA list. A repeated SABM uses the same pair. A command
+SABM for a fifth pair or a conflicting route is consumed and receives
+a routed DM if the refusal slot is available.
+The relay gives each segment one tracked transmission and one pending
+supervisory response in the shared queue. The bounded refusal slot
+uses lower priority, and relay admission leaves four shared packets
+available for other traffic. Each pair sends a local upstream UA and
+starts downstream setup after that UA transmits. Each segment retains
+the two original endpoint callsigns and emits the full directed VIA list with H
 marked through this relay. Each direction uses the input segment's
 receive mailbox and the output segment's outstanding I-frame buffer.
 The input segment acknowledges at mailbox admission. A full mailbox

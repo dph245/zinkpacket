@@ -17,9 +17,8 @@ Ax25Digi::Segment Ax25Digi::match(const ax25_frame &frame) const
 {
 	if (frame.address_count != viaCount + 2 ||
 	    frame.addresses[0].address_flag == frame.addresses[1].address_flag) return Unmatched;
-	const bool forward = sameAddress(frame.addresses[1], source) && sameAddress(frame.addresses[0], destination);
-	if (!forward && !(sameAddress(frame.addresses[1], destination) &&
-			  sameAddress(frame.addresses[0], source))) return Unmatched;
+	if (!sameEndpoints(frame)) return Unmatched;
+	const bool forward = sameAddress(frame.addresses[1], source);
 	for (unsigned i = 0; i < viaCount; ++i) {
 		const auto &hop = frame.addresses[i + 2];
 		const unsigned original = forward ? i : viaCount - 1 - i;
@@ -30,17 +29,35 @@ Ax25Digi::Segment Ax25Digi::match(const ax25_frame &frame) const
 	return forward ? Upstream : Downstream;
 }
 
-bool Ax25Digi::start(const ax25_frame &frame, const ax25_address &digi)
+bool Ax25Digi::sameEndpoints(const ax25_frame &frame) const
 {
-	if (!digi.callsign_length || sameAddress(frame.addresses[0], frame.addresses[1]) ||
-	    sameAddress(frame.addresses[0], digi) || sameAddress(frame.addresses[1], digi)) return false;
+	return (sameAddress(frame.addresses[1], source) && sameAddress(frame.addresses[0], destination)) ||
+		(sameAddress(frame.addresses[1], destination) && sameAddress(frame.addresses[0], source));
+}
+
+bool Ax25Digi::matches(const ax25_frame &frame, const ax25_address &digi) const
+{
+	return viaCount && sameAddress(digi, via[split]) && match(frame) != Unmatched;
+}
+
+int Ax25Digi::nextHop(const ax25_frame &frame, const ax25_address &digi)
+{
+	if (!frame.addresses[0].address_flag || frame.addresses[1].address_flag ||
+	    !digi.callsign_length || sameAddress(frame.addresses[0], frame.addresses[1]) ||
+	    sameAddress(frame.addresses[0], digi) || sameAddress(frame.addresses[1], digi)) return -1;
 	const unsigned count = frame.address_count - 2;
 	unsigned first = 0;
 	while (first < count && frame.addresses[first + 2].address_flag) ++first;
-	if (first == count || !sameAddress(frame.addresses[first + 2], digi)) return false;
+	if (first == count || !sameAddress(frame.addresses[first + 2], digi)) return -1;
 	for (unsigned i = first + 1; i < count; ++i) {
-		if (frame.addresses[i + 2].address_flag) return false;
+		if (frame.addresses[i + 2].address_flag) return -1;
 	}
+	return first;
+}
+
+void Ax25Digi::start(const ax25_frame &frame, uint8_t first)
+{
+	const unsigned count = frame.address_count - 2;
 	source = frame.addresses[1];
 	destination = frame.addresses[0];
 	memcpy(via, frame.addresses + 2, count * sizeof(*via));
@@ -50,7 +67,6 @@ bool Ax25Digi::start(const ax25_frame &frame, const ax25_address &digi)
 	downstream.configure(source);
 	downstreamStarted = false;
 	inUse = true;
-	return true;
 }
 
 bool Ax25Digi::receive(const ax25_frame &frame, const ax25_address &digi, bool extended, uint32_t now)
@@ -58,10 +74,12 @@ bool Ax25Digi::receive(const ax25_frame &frame, const ax25_address &digi, bool e
 	if (frame.address_count <= 2 || frame.address_count > AX25_MAX_ADDRESSES ||
 	    frame.control.type == AX25_UI) return false;
 	auto segment = viaCount && sameAddress(digi, via[split]) ? match(frame) : Unmatched;
-	if (!inUse && !extended && frame.control.type == AX25_SABM &&
-	    frame.addresses[0].address_flag && !frame.addresses[1].address_flag &&
-	    start(frame, digi)) {
-		segment = Upstream;
+	if (!inUse && !extended && frame.control.type == AX25_SABM) {
+		const int first = nextHop(frame, digi);
+		if (first >= 0) {
+			start(frame, first);
+			segment = Upstream;
+		}
 	}
 	if (segment == Unmatched) return false;
 	if (extended) return inUse;
@@ -174,4 +192,110 @@ uint32_t Ax25Digi::nextWake(uint32_t now) const
 		if (retry < wake) wake = retry;
 	}
 	return wake;
+}
+
+
+unsigned Ax25Digi::buffered() const
+{
+	return upstream.hasRxData() + upstream.dataPending() + downstream.hasRxData() + downstream.dataPending();
+}
+
+bool Ax25Digis::receive(const ax25_frame &frame, const ax25_address &digi, bool extended, uint32_t now)
+{
+	if (frame.address_count <= 2 || frame.address_count > AX25_MAX_ADDRESSES ||
+	    frame.control.type == AX25_UI) return false;
+
+	Ax25Digi *available = nullptr, *previous = nullptr;
+	bool routeConflict = false;
+	for (auto &pair : pairs) {
+		const bool match = pair.matches(frame, digi);
+		if (pair.active()) {
+			if (match) {
+				const bool owned = pair.receive(frame, digi, extended, now);
+				retire(pair);
+				return owned;
+			}
+			routeConflict |= pair.sameEndpoints(frame);
+		} else {
+			if (!available) available = &pair;
+			if (match) previous = &pair;
+		}
+	}
+	if (!extended && frame.control.type == AX25_SABM) {
+		const int split = Ax25Digi::nextHop(frame, digi);
+		if (split >= 0) {
+			if (routeConflict || !available) {
+				refuse(frame, split);
+			} else {
+				auto *pair = previous ? previous : available;
+				if (clearReplies) clearReplies(2 * (pair - pairs));
+				pair->receive(frame, digi, false, now);
+			}
+			return true;
+		}
+	}
+	return previous && previous->receive(frame, digi, extended, now);
+}
+
+void Ax25Digis::refuse(const ax25_frame &frame, unsigned split) const
+{
+	ax25_frame reply{};
+	reply.address_count = frame.address_count;
+	reply.addresses[0] = frame.addresses[1];
+	reply.addresses[1] = frame.addresses[0];
+	reply.addresses[0].address_flag = false;
+	reply.addresses[1].address_flag = true;
+	for (unsigned i = 2; i < frame.address_count; ++i) {
+		const unsigned original = frame.address_count + 1 - i;
+		reply.addresses[i] = frame.addresses[original];
+		reply.addresses[i].address_flag = original >= split + 2;
+	}
+	reply.control.type = AX25_DM;
+	reply.control.poll_final = frame.control.poll_final;
+	send(AX25_DIGI_SEGMENTS, reply, false, Ax25Link::T1Ms);
+}
+
+void Ax25Digis::retire(const Ax25Digi &pair) const
+{
+	if (!pair.active() && clearReplies) clearReplies(2 * (&pair - pairs));
+}
+
+void Ax25Digis::txComplete(uint8_t segment, bool sent, uint32_t now)
+{
+	auto &pair = pairs[segment / 2];
+	pair.txComplete(segment % 2, sent, now);
+	retire(pair);
+}
+
+void Ax25Digis::expire(uint32_t now)
+{
+	for (auto &pair : pairs) {
+		if (!pair.active()) continue;
+		pair.expire(now);
+		retire(pair);
+	}
+}
+
+uint32_t Ax25Digis::nextWake(uint32_t now) const
+{
+	uint32_t soonest = Ax25Link::NoWake;
+	for (const auto &pair : pairs) {
+		const uint32_t delay = pair.nextWake(now);
+		if (delay < soonest) soonest = delay;
+	}
+	return soonest;
+}
+
+unsigned Ax25Digis::active() const
+{
+	unsigned count = 0;
+	for (const auto &pair : pairs) count += pair.active();
+	return count;
+}
+
+unsigned Ax25Digis::buffered() const
+{
+	unsigned count = 0;
+	for (const auto &pair : pairs) count += pair.buffered();
+	return count;
 }

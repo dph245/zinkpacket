@@ -790,9 +790,12 @@ bool Dispatcher::queueAx25(const uint8_t* frame, size_t length) {
 
 // ZEPHCORE: requests and responses use the same validated queue as transparent KISS.
 bool Dispatcher::queueAx25Link(const uint8_t* frame, size_t length, void (*done)(bool, uint32_t), uint32_t lifetime, uint8_t slot) {
-  const bool owned = slot < AX25_LINK_CONTEXTS ? ax25_link_rx != nullptr : ax25_digi_rx != nullptr;
-  return owned && slot < AX25_TX_CONTEXTS && (!done || !ax25_link_tx[slot].packet) &&
-      queueAx25Frame(frame, length, done, lifetime, slot);
+  const bool segmented = slot >= AX25_LINK_CONTEXTS;
+  const bool owned = segmented ? ax25_digi_rx != nullptr : ax25_link_rx != nullptr;
+  if (!owned || slot >= ax25_tx_contexts || (done && ax25_link_tx[slot].packet)) return false;
+  // Leave room for MeshCore and prefer allocating a live segment over a refusal.
+  if (segmented && _mgr->getFreeCount() <= (slot == AX25_DIGI_REFUSAL_SLOT ? 5 : 4)) return false;
+  return queueAx25Frame(frame, length, done, lifetime, slot);
 }
 
 bool Dispatcher::queueAx25Frame(const uint8_t* frame, size_t length, void (*done)(bool, uint32_t), uint32_t lifetime, uint8_t slot) {
@@ -828,7 +831,7 @@ bool Dispatcher::queueValidAx25Frame(const uint8_t* frame, size_t length,
   if (done) {
     ax25_link_tx[slot] = {packet, done, (uint32_t)_ms->getMillis(), lifetime};
   }
-  sendPacket(packet, 0);  // Same priority as ordinary direct MeshCore sends.
+  sendPacket(packet, slot == AX25_DIGI_REFUSAL_SLOT ? 1 : 0);
   return true;
 }
 
@@ -851,7 +854,7 @@ void Dispatcher::finishAx25LinkTx(Packet* packet, bool sent) {
 // ZEPHCORE: a late Final can supersede a queued retry. An already started
 // transmit keeps its radio lifecycle. A queue deadline preserves its callback.
 bool Dispatcher::cancelAx25LinkTx(bool queuedOnly, uint8_t slot) {
-  if (slot >= AX25_TX_CONTEXTS) return false;
+  if (slot >= ax25_tx_contexts) return false;
   auto& tx = ax25_link_tx[slot];
   auto* packet = tx.packet;
   if (!packet) return true;
