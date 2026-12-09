@@ -9,6 +9,7 @@ public:
 	enum class Result { None, Connected, Released, Refused, Timeout, TxFailed };
 	static constexpr uint32_t T1Ms = 10000;
 	static constexpr uint32_t T2Ms = 1000;
+	static constexpr uint32_t DefaultT3Ms = 180000;
 	static constexpr unsigned N2 = 2;
 	static constexpr uint32_t SetupRetryWindowMs = (N2 + 1) * T1Ms;
 	static constexpr size_t MaxInfo = AX25_MAX_FRAME_SIZE - AX25_MIN_FRAME_SIZE - 1;
@@ -28,7 +29,7 @@ public:
 	bool readData(uint8_t *data, size_t capacity, size_t &length, bool &more, uint32_t now);
 	void receive(const ax25_frame &frame, uint32_t now);
 	void txComplete(bool sent, uint32_t now);
-	void expire(uint32_t now);
+	void expire(uint32_t now, uint32_t t3Interval = DefaultT3Ms);
 
 	bool enabled() const { return local.callsign_length != 0; }
 	State state() const { return current; }
@@ -37,7 +38,7 @@ public:
 	bool waitingForTx() const { return queued != Tx::None; }
 	bool timerRunning() const { return t1Running; }
 	uint32_t remaining(uint32_t now) const;
-	uint32_t nextWake(uint32_t now) const;
+	uint32_t nextWake(uint32_t now, uint32_t t3Interval = DefaultT3Ms) const;
 	static constexpr uint32_t NoWake = UINT32_MAX;
 	bool dataPending() const { return txPidLength != 0; }
 	bool canSendData() const {
@@ -77,6 +78,7 @@ private:
 	bool emit(const Route &to, ax25_frame_type type, bool command, bool pf, uint32_t lifetime = 0);
 	void beginAnswer(State state, const ax25_frame &frame, uint32_t now, Result result = Result::None);
 	uint32_t answerTimeout() const;
+	uint32_t t3Remaining(uint32_t now, uint32_t interval) const;
 	void tryAnswer(uint32_t now);
 	bool answering() const { return current == State::Accepting || current == State::Releasing; }
 	bool sendInformation(const uint8_t *data, size_t length, const uint8_t *pid, uint8_t pidLength);
@@ -100,7 +102,7 @@ private:
 	State current = State::Down;
 	Result lastResult = Result::None;
 	unsigned sentAttempts = 0;
-	uint32_t t1Started = 0;
+	uint32_t t1Started = 0, t3Started = 0;
 	Tx queued = Tx::None;
 	bool t1Running = false;
 	uint8_t vs = 0, va = 0, vr = 0;
@@ -135,7 +137,10 @@ public:
 	void receive(const ax25_frame &frame, uint32_t now);
 	void expire(uint32_t now);
 	uint32_t nextWake(uint32_t now) const;
+	void setT3Interval(uint32_t ms) { t3Interval = ms; }
+	uint32_t getT3Interval() const { return t3Interval; }
 
 private:
 	Ax25Link links[AX25_LINK_CONTEXTS];
+	uint32_t t3Interval = Ax25Link::DefaultT3Ms;
 };

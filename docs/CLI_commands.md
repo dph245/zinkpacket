@@ -404,8 +404,8 @@ A Companion with the AX.25 link capability also has these local commands.
 | `set ax25.digi.mode transparent\|intelligent` | Selects the runtime mode. At boot it is `transparent`. Set the relay callsign with `set ax25.digi CALL[-SSID]`. |
 | `get ax25.digi.links` | Shows active segmented pairs, capacity and occupied data buffers across all pairs. |
 | `get ax25.digi.link [1-4]` | Shows endpoint callsigns, both states, downstream command attempts and occupied buffers for one pair. Omitting the slot selects 1. |
-| `get ax25.digi.idle` | Shows the idle timeout in seconds or `off`. The boot default is 600 seconds. |
-| `set ax25.digi.idle SECONDS\|off` | Sets the runtime timeout for established intelligent pairs. Pair establishment, a newly accepted or acknowledged I frame and the end of peer busy with buffered data reset its age. The idle timeout closes a pair only after buffered data, pending transmissions and recovery polls have cleared. |
+| `get ax25.digi.idle` | Shows the T3 interval in seconds or `off`. The boot default is 600 seconds. |
+| `set ax25.digi.idle SECONDS\|off` | Sets the runtime T3 interval for each established relay segment. A quiet segment sends an RR/P or RNR/P and checks for Final using T1/N2. A terminal failure closes both segments. `off` disables the idle enquiries. |
 
 Intelligent mode handles up to four segmented modulo-8 link pairs.
 Each direction forwards I frames in sequence and signals receive busy
@@ -468,6 +468,7 @@ See [Sprint 21](ZINKPACKET_SPRINT_21.md) for the header format and test results.
 | `U 1 [text]`, `U 2 [text]` | Enable the text for new incoming links after UA completion. An optional text replaces the stored text, up to 120 bytes. The historical terminal-only `//Q` action is outside this host adapter. |
 | `G` on channel 255 | Return the pending channel list. Code 1 carries binary channel numbers plus one, terminated by zero. Code 0 indicates an empty list. Poll those channels for their records. |
 | `@B` | Read shared free packet-pool storage as a decimal count of legacy 32-byte blocks. |
+| `@T3 [0–65535]` | Read or set the runtime T3 interval for local endpoint links in 10 ms units. The boot default is `18000` (180 seconds). `0` disables idle enquiries. Each link has its own T3 timestamp. |
 
 Set the XPacket TNC channel count to at most four. XPacket probes
 successively higher channels with `I` and stops at `INVALID CHANNEL`.

@@ -1158,7 +1158,7 @@ static bool ax25_link_cli(const char *line, char *reply)
 		return true;
 	}
 	if (strcmp(line, "get ax25.digi.idle") == 0) {
-		const auto seconds = ax25_digi.getIdleTimeout() / 1000;
+		const auto seconds = ax25_digi.getT3Interval() / 1000;
 		if (seconds) snprintf(reply, CLI_REPLY_SIZE, "> %u", (unsigned)seconds);
 		else strcpy(reply, "> off");
 		return true;
@@ -1172,7 +1172,7 @@ static bool ax25_link_cli(const char *line, char *reply)
 		if (!off && (*arg < '0' || *arg > '9' || *end || !seconds || seconds > INT32_MAX / 1000)) {
 			strcpy(reply, "Usage: set ax25.digi.idle SECONDS | off");
 		} else {
-			ax25_digi.setIdleTimeout(off ? 0 : seconds * 1000);
+			ax25_digi.setT3Interval(off ? 0 : seconds * 1000);
 			update_ax25_timer();
 			strcpy(reply, "OK");
 		}

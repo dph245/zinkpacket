@@ -45,10 +45,11 @@
   A reset with buffered data is refused and both segments close. A reset
   after delivery rebuilds both segments. [Review-Fix A](../docs/ZINKPACKET_REVIEW_FIX_A.md)
   Setup replies can wait through shared radio pauses within the AX.25
-  retry window. Quiet pairs release both links after a configurable
-  idle timeout. [Review-Fix B](../docs/ZINKPACKET_REVIEW_FIX_B.md)
-  Idle expiry waits for pending transmissions and AX.25 data recovery.
-  [Review-Fix C](../docs/ZINKPACKET_REVIEW_FIX_C.md)
+  retry window. [Review-Fix B](../docs/ZINKPACKET_REVIEW_FIX_B.md)
+  AX.25 T3 keeps responsive idle endpoints and intelligent relay segments
+  connected. Set endpoint T3 with WA8DED `@T3` and relay T3 with
+  `ax25.digi.idle`. Unanswered polls enter T1/N2 recovery.
+  [Sprint 23](../docs/ZINKPACKET_SPRINT_23.md)
 
 - `set radio.txband` configures one regional TX band and airtime limit per
   radio for MeshCore and AX.25. AX.25 is available on radio presets supported

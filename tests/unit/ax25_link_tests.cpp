@@ -534,3 +534,58 @@ TEST(ax25_link_first_data_after_busy_polls, "UNIT-AX25-LINK-011", "A first I fra
 	a.expire(now + Ax25Link::T1Ms);
 	CHECK(a.state() == State::Up && a.waitingForTx() && a.dataRetries() == 1);
 }
+
+TEST(ax25_link_t3_final, "UNIT-AX25-LINK-012", "T3 keeps an idle link up after a valid Final and respects TX_DONE") {
+	auto a = connected();
+	constexpr uint32_t interval = 18000;
+	const auto rr = supervisory(AX25_RR, 0, true);
+	a.receive(rr, 1000); // Unsolicited Final.
+	a.receive(supervisory(AX25_RR, 1), 2000); // Invalid N(R).
+	a.receive(inbound(AX25_RR, true, false, other), 3000);
+	CHECK(a.nextWake(interval, interval) == 1);
+	a.expire(interval, interval);
+	CHECK(outgoing.empty());
+	a.expire(interval + 1, interval);
+	CHECK(a.waitingForTx() && !a.timerRunning());
+	CHECK(outgoing.size() == 1 && outgoing.back().control.type == AX25_RR);
+	CHECK(outgoing.back().control.poll_final && outgoing.back().addresses[0].address_flag);
+	a.receive(rr, interval + 2);
+	a.expire(interval + 2 * Ax25Link::T1Ms, interval);
+	CHECK(outgoing.size() == 1 && a.waitingForTx());
+
+	const auto done = interval + 2 * Ax25Link::T1Ms + 1;
+	a.txComplete(true, done);
+	a.receive(supervisory(AX25_RR, 0, true, true), done + 2);
+	checkReply(AX25_RR, true, peer.ssid);
+	a.receive(supervisory(AX25_RR, 0), done + 3);
+	CHECK(a.remaining(done + 3) == Ax25Link::T1Ms - 3);
+	a.expire(done + Ax25Link::T1Ms, interval);
+	CHECK(a.waitingForTx() && a.dataRetries() == 1);
+	a.receive(rr, done + Ax25Link::T1Ms + 1); // Late Final may cancel the queued retry.
+	const auto finalAt = done + Ax25Link::T1Ms + 1;
+	CHECK(!a.timerRunning() && !a.waitingForTx() && a.state() == State::Up);
+	CHECK(cancelled == 1 && a.dataRetries() == 0 && a.nextWake(finalAt, interval) == interval);
+	a.expire(finalAt + interval, interval);
+	CHECK(a.dataRetries() == 0 && a.waitingForTx());
+}
+
+TEST(ax25_link_t3_silent, "UNIT-AX25-LINK-013", "A queued T3 poll uses N2 retries after TX_DONE before releasing a silent peer") {
+	auto a = connected();
+	constexpr uint32_t interval = 18000;
+	queueAvailable = false;
+	a.expire(interval + 1, interval);
+	CHECK(a.state() == State::Up && outgoing.empty() && a.nextWake(interval + 1, interval) == interval);
+	queueAvailable = true;
+	a.expire(2 * interval + 1, interval);
+	auto now = 2 * interval + 2;
+	for (unsigned attempt = 0; attempt <= Ax25Link::N2; ++attempt) {
+		CHECK(outgoing.size() == attempt + 1 && a.dataRetries() == attempt);
+		CHECK(outgoing.back().control.type == AX25_RR && outgoing.back().control.poll_final);
+		CHECK(a.waitingForTx() && !a.timerRunning());
+		a.txComplete(true, now);
+		CHECK(a.nextWake(now, interval) == Ax25Link::T1Ms);
+		now += Ax25Link::T1Ms;
+		a.expire(now, interval);
+	}
+	CHECK(a.state() == State::Down && a.result() == Result::Timeout && a.nextWake(now, interval) == Ax25Link::NoWake);
+}

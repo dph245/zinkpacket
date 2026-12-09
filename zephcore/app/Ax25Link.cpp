@@ -326,6 +326,7 @@ void Ax25Link::receiveSupervisory(const ax25_control &control, bool command, uin
 	if (!command && control.poll_final) {
 		if (queued == Tx::Poll) cancelQueued();
 		pollOutstanding = false;
+		if (!dataPending()) recoveryCount = 0;
 		if (peerBusy) {
 			// A live but busy peer can be polled again at the existing T1 deadline.
 			recoveryCount = 0;
@@ -438,10 +439,12 @@ void Ax25Link::receive(const ax25_frame &frame, uint32_t now)
 		} else if (type == AX25_I && command && (nr == va || nr == vs) &&
 			   (receiveMode != ReceiveMode::Endpoint || (frame.pid_length == 1 && frame.pid[0] == 0xf0 &&
 					    frame.information_length <= MaxInfo))) {
+			t3Started = now;
 			acknowledge(nr);
 			if (!drainBeforeDisconnect || dataPending()) receiveInformation(frame, now);
 		} else if ((type == AX25_RR || type == AX25_RNR || type == AX25_REJ) &&
 			   (nr == va || nr == vs) && (command || !pf || pollOutstanding)) {
+			t3Started = now;
 			acknowledge(nr);
 			receiveSupervisory(frame.control, command, now);
 		}
@@ -452,6 +455,7 @@ void Ax25Link::receive(const ax25_frame &frame, uint32_t now)
 	// A Final can also acknowledge the preceding attempt while a retry waits for CAD.
 	if (destination.address_flag || !samePeer || !pf || !sentAttempts) return;
 	if (current == State::Connecting && (type == AX25_UA || type == AX25_DM)) {
+		t3Started = now;
 		finish(type == AX25_UA ? State::Up : State::Down,
 		       type == AX25_UA ? Result::Connected : Result::Refused);
 	} else if (current == State::Disconnecting && (type == AX25_UA || type == AX25_DM)) {
@@ -501,8 +505,12 @@ void Ax25Link::txComplete(bool sent, uint32_t now)
 	if (sentFrame == Tx::Answer) {
 		if (current == State::Releasing) {
 			finish(State::Down, lastResult == Result::Refused ? Result::Refused : Result::Released);
-		} else if (sent) finish(State::Up, Result::Connected);
-		else finish(State::Down, Result::TxFailed);
+		} else if (sent) {
+			t3Started = now;
+			finish(State::Up, Result::Connected);
+		} else {
+			finish(State::Down, Result::TxFailed);
+		}
 		return;
 	}
 	if (!sent) {
@@ -531,7 +539,12 @@ uint32_t Ax25Link::remaining(uint32_t now) const
 	return t1Running ? timeLeft(now, t1Started, T1Ms) : 0;
 }
 
-uint32_t Ax25Link::nextWake(uint32_t now) const
+uint32_t Ax25Link::t3Remaining(uint32_t now, uint32_t interval) const
+{
+	return interval && canSendData() && !t1Running ? timeLeft(now, t3Started, interval) : NoWake;
+}
+
+uint32_t Ax25Link::nextWake(uint32_t now, uint32_t t3Interval) const
 {
 	if (answering()) {
 		if (waitingForAnswerDone) return NoWake;
@@ -539,12 +552,12 @@ uint32_t Ax25Link::nextWake(uint32_t now) const
 		const uint32_t retry = waitingForTx() ? NoWake : timeLeft(now, t2Started, T2Ms);
 		return deadline < retry ? deadline : retry;
 	}
-	const uint32_t t1 = t1Running ? remaining(now) : NoWake;
+	const uint32_t deadline = t1Running ? remaining(now) : t3Remaining(now, t3Interval);
 	const uint32_t t2 = replyPending ? timeLeft(now, t2Started, T2Ms) : NoWake;
-	return t1 < t2 ? t1 : t2;
+	return deadline < t2 ? deadline : t2;
 }
 
-void Ax25Link::expire(uint32_t now)
+void Ax25Link::expire(uint32_t now, uint32_t t3Interval)
 {
 	if (answering()) {
 		if (nextWake(now) == 0) tryAnswer(now);
@@ -554,7 +567,15 @@ void Ax25Link::expire(uint32_t now)
 		t2Started = now; // If the shared queue is full, keep the pending response.
 		immediateReply(replyType, replyFinal, now);
 	}
-	if (!t1Running || remaining(now)) return;
+	if (!t1Running) {
+		if (t3Remaining(now, t3Interval) == 0) {
+			recoveryCount = 0;
+			// A poll denied by the local TX queue starts no peer recovery.
+			if (!queuePoll()) t3Started = now;
+		}
+		return;
+	}
+	if (remaining(now)) return;
 	t1Running = false;
 	if (current == State::Up) {
 		if (recoveryCount >= N2) finish(State::Down, Result::Timeout);
@@ -626,14 +647,14 @@ void Ax25Links::receive(const ax25_frame &frame, uint32_t now)
 
 void Ax25Links::expire(uint32_t now)
 {
-	for (auto &link : links) link.expire(now);
+	for (auto &link : links) link.expire(now, t3Interval);
 }
 
 uint32_t Ax25Links::nextWake(uint32_t now) const
 {
 	uint32_t soonest = Ax25Link::NoWake;
 	for (const auto &link : links) {
-		const auto delay = link.nextWake(now);
+		const auto delay = link.nextWake(now, t3Interval);
 		if (delay < soonest) soonest = delay;
 	}
 	return soonest;

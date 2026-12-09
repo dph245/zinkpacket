@@ -1,5 +1,8 @@
 # ZInkPacket Review-Fix C
 
+[Sprint 23](ZINKPACKET_SPRINT_23.md) führt für den hier beschriebenen
+Idle-Abbau die T3-Erreichbarkeitsprüfung je Segment ein.
+
 ## WA8DED-Empfang nach DISC
 
 Auf `d1d1ad2` leert `Ax25Link::finish()` beim Übergang zu DISC auch
