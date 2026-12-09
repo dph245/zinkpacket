@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "test.h"
+#include "dispatcher_fixture.h"
 #include <app/Ax25Digi.h>
 #include <algorithm>
 #include <cstring>
@@ -355,17 +356,18 @@ struct DigiBankFixture {
 	struct Transmission {
 		uint8_t segment;
 		ax25_frame frame;
+		uint32_t lifetime;
 	};
 	std::vector<Transmission> sent;
 	std::vector<uint8_t> cleared;
 	static DigiBankFixture *current;
 	Ax25Digis bank{
-		[](uint8_t segment, const ax25_frame &frame, bool, uint32_t) {
+		[](uint8_t segment, const ax25_frame &frame, bool, uint32_t lifetime) {
 			auto routed = frame;
 			if (segment < AX25_DIGI_SEGMENTS) {
 				current->bank[segment / 2].addPath(segment % 2, routed);
 			}
-			current->sent.push_back({segment, routed});
+			current->sent.push_back({segment, routed, lifetime});
 			return true;
 		},
 		[](uint8_t, bool) { return true; },
@@ -575,4 +577,181 @@ TEST(ax25_digi_reset_queue_full, "UNIT-AX25-SEGMENT-012", "Reset signalling and 
 		CHECK(f.sent[before].frame.control.type == (withData ? AX25_DM : AX25_DISC));
 		CHECK(f.sent.back().frame.control.type == AX25_DISC);
 	}
+}
+
+TEST(ax25_digi_setup_under_hold, "UNIT-AX25-SEGMENT-013", "Four SABM survive shared airtime pacing without bypassing the dispatcher") {
+	static test_support::Fixture *radio;
+	static Ax25Digis *owner;
+	test_support::Fixture fixture;
+	radio = &fixture;
+	Ax25Digis bank{[](uint8_t segment, const ax25_frame &frame, bool tracked, uint32_t lifetime) {
+		static constexpr void (*callbacks[])(bool, uint32_t) = {
+			+[](bool sent, uint32_t now) { owner->txComplete(0, sent, now); },
+			+[](bool sent, uint32_t now) { owner->txComplete(1, sent, now); },
+			+[](bool sent, uint32_t now) { owner->txComplete(2, sent, now); },
+			+[](bool sent, uint32_t now) { owner->txComplete(3, sent, now); },
+			+[](bool sent, uint32_t now) { owner->txComplete(4, sent, now); },
+			+[](bool sent, uint32_t now) { owner->txComplete(5, sent, now); },
+			+[](bool sent, uint32_t now) { owner->txComplete(6, sent, now); },
+			+[](bool sent, uint32_t now) { owner->txComplete(7, sent, now); },
+		};
+		auto routed = frame;
+		owner->operator[](segment / 2).addPath(segment % 2, routed);
+		uint8_t bytes[AX25_MAX_FRAME_SIZE];
+		size_t length;
+		CHECK(ax25_encode(&routed, bytes, sizeof(bytes), &length) == AX25_OK);
+		return radio->dispatcher.queueAx25Link(bytes, length, tracked ? callbacks[segment] : nullptr,
+			lifetime, AX25_LINK_CONTEXTS + segment);
+	}, [](uint8_t segment, bool queuedOnly) {
+		return radio->dispatcher.cancelAx25LinkTx(queuedOnly, AX25_LINK_CONTEXTS + segment);
+	}, nullptr};
+	owner = &bank;
+	fixture.radio.airtime = 450;
+	fixture.dispatcher.tx_band = {902000000, 928000000, 90};
+	fixture.dispatcher.window = 3600000;
+	fixture.begin(10);
+	fixture.dispatcher.setAx25DigiRx(+[](const ax25_frame &, bool) { return false; });
+	fixture.dispatcher.sendPacket(fixture.packet(), 0);
+	fixture.dispatcher.loop();
+	fixture.clock.now += 450;
+	fixture.complete();
+	const uint32_t burst = fixture.clock.now;
+	for (uint8_t ssid = 2; ssid < 6; ++ssid) {
+		auto sabm = incoming(AX25_SABM, true, true);
+		sabm.addresses[0].ssid = ssid;
+		CHECK(bank.receive(sabm, relay, false, burst));
+	}
+	CHECK(bank.active() == 4 && fixture.radio.attempts == 1);
+	uint32_t lastStart = 100;
+	unsigned answers = 0;
+	for (fixture.clock.now += 50; fixture.clock.now < burst + 50000; fixture.clock.now += 50) {
+		const auto now = fixture.clock.now;
+		bank.expire(now);
+		fixture.dispatcher.loop();
+		if (!fixture.radio.active) continue;
+		CHECK(now - lastStart >= 5012);
+		lastStart = now;
+		ax25_frame sent;
+		const auto &raw = fixture.radio.sent.back();
+		CHECK(ax25_decode(raw.data(), raw.size(), &sent) == AX25_OK);
+		fixture.clock.now += 450;
+		fixture.complete();
+		if (sent.control.type == AX25_UA) {
+			CHECK(sent.control.poll_final && fixture.clock.now < burst + 30000);
+			++answers;
+		} else {
+			CHECK(sent.control.type == AX25_SABM);
+			auto ua = incoming(AX25_UA, false, false);
+			ua.addresses[1].ssid = sent.addresses[0].ssid;
+			CHECK(bank.receive(ua, relay, false, fixture.clock.now));
+		}
+	}
+	CHECK(answers == 4 && bank.active() == 4);
+	for (unsigned slot = 0; slot < 4; ++slot) {
+		CHECK(bank[slot].up().state() == State::Up && bank[slot].down().state() == State::Up);
+	}
+	CHECK(fixture.radio.attempts == 9 && fixture.dispatcher.getTotalAirTime() == 4050 && fixture.radio.no_lbt == 0);
+}
+
+TEST(ax25_digi_orphan_default, "UNIT-AX25-SEGMENT-014", "A quiet established pair releases both segments and frees its slot") {
+	DigiBankFixture f;
+	f.connect(0, 2, 1);
+	const uint32_t deadline = 4 + 600000;
+	const auto before = f.sent.size();
+	f.bank.expire(deadline - 1);
+	CHECK(f.sent.size() == before);
+	f.bank.expire(deadline);
+	CHECK(f.sent.size() == before + 2);
+	for (uint8_t segment = 0; segment < 2; ++segment) {
+		CHECK(f.sent[before + segment].segment == segment);
+		CHECK(f.sent[before + segment].frame.control.type == AX25_DISC);
+		f.bank.txComplete(segment, true, deadline + 1);
+	}
+	f.receive(AX25_UA, 2, true, false, deadline + 2);
+	f.receive(AX25_UA, 2, false, false, deadline + 3);
+	CHECK(f.bank.active() == 0 && f.bank.buffered() == 0);
+	f.connect(0, 3, deadline + 4);
+}
+
+TEST(ax25_digi_bounded_ua, "UNIT-AX25-SEGMENT-015", "An accepting relay preserves FIFO position and a single bounded UA deadline") {
+	DigiBankFixture f;
+	const uint32_t start = UINT32_MAX - 1000;
+	const uint32_t deadline = start + Ax25Link::SetupRetryWindowMs;
+	f.receive(AX25_SABM, 2, true, true, start);
+	CHECK(f.sent.size() == 1 && f.sent.back().lifetime == Ax25Link::SetupRetryWindowMs);
+	f.receive(AX25_SABM, 2, true, true, start + Ax25Link::T1Ms);
+	CHECK(f.sent.size() == 1 && f.bank.nextWake(start + Ax25Link::T1Ms) == 2 * Ax25Link::T1Ms);
+	const auto differentPoll = incoming(AX25_SABM, true, true, false);
+	CHECK(f.bank.receive(differentPoll, relay, false, deadline - 1000));
+	CHECK(f.sent.size() == 2 && f.sent.back().lifetime == 1000 && !f.sent.back().frame.control.poll_final);
+	f.bank.expire(deadline - 1);
+	CHECK(f.bank.active() == 1 && f.bank.nextWake(deadline - 1) == 1);
+	f.bank.expire(deadline);
+	CHECK(f.bank.active() == 0 && f.sent.size() == 2);
+	CHECK(f.bank[0].up().result() == Ax25Link::Result::Timeout);
+}
+
+TEST(ax25_digi_idle_progress, "UNIT-AX25-SEGMENT-016", "Idle expiry follows data progress and lets a temporarily busy segment recover") {
+	DigiBankFixture f;
+	const uint32_t start = UINT32_MAX - 1000;
+	f.bank.setIdleTimeout(500);
+	f.connect(0, 2, start);
+	f.connect(1, 3, start + 10);
+	f.receive(AX25_I, 3, true, true, start + 30);
+	f.bank.txComplete(3, true, start + 31);
+	auto rnr = incoming(AX25_RNR, false, false, false);
+	rnr.addresses[1].ssid = 3;
+	CHECK(f.bank.receive(rnr, relay, false, start + 50));
+	CHECK(f.bank.nextWake(start + 499) == 4);
+	f.bank.expire(start + 503);
+	CHECK(f.bank[0].up().state() == State::Disconnecting && f.bank[0].down().state() == State::Disconnecting);
+	CHECK(f.bank[1].buffered() == 1 && f.bank[1].up().state() == State::Up && f.bank[1].down().state() == State::Up);
+	f.bank.txComplete(0, true, start + 504);
+	f.bank.txComplete(1, true, start + 504);
+	f.receive(AX25_UA, 2, true, false, start + 505);
+	f.receive(AX25_UA, 2, false, false, start + 506);
+	CHECK(f.bank.active() == 1);
+
+	auto rr = incoming(AX25_RR, false, false, false);
+	rr.addresses[1].ssid = 3;
+	const uint32_t previousDeadline = start + 30 + Ax25Link::SetupRetryWindowMs;
+	CHECK(f.bank.receive(rr, relay, false, previousDeadline - 100));
+	f.bank.expire(previousDeadline);
+	CHECK(f.bank[1].up().state() == State::Up && f.bank[1].down().waitingForTx());
+	f.bank.txComplete(3, true, previousDeadline + 900);
+	const auto acknowledged = previousDeadline + 1000;
+	rr.control.receive_sequence = 1;
+	CHECK(f.bank.receive(rr, relay, false, acknowledged));
+	CHECK(f.bank[1].buffered() == 0 && f.bank.nextWake(acknowledged) == 500);
+	f.bank.expire(acknowledged + 499);
+	CHECK(f.bank[1].up().state() == State::Up && f.bank[1].down().state() == State::Up);
+	f.bank.setIdleTimeout(0);
+	f.bank.expire(acknowledged + 500);
+	CHECK(f.bank.nextWake(acknowledged + 500) == Ax25Link::NoWake);
+	CHECK(f.bank.active() == 1 && f.bank[1].up().state() == State::Up);
+	f.bank.setIdleTimeout(500);
+	CHECK(f.bank.nextWake(acknowledged + 500) == 0);
+	f.bank.expire(acknowledged + 500);
+	CHECK(f.bank[1].up().state() == State::Disconnecting && f.bank[1].down().state() == State::Disconnecting);
+}
+
+TEST(ax25_digi_idle_busy_limit, "UNIT-AX25-SEGMENT-017", "RNR poll replies extend neither data progress nor the bounded idle grace") {
+	DigiBankFixture f;
+	f.bank.setIdleTimeout(500);
+	f.connect(0, 2, 1);
+	f.receive(AX25_I, 2, true, true, 5);
+	f.bank.txComplete(1, true, 6);
+	const auto deadline = 5 + Ax25Link::SetupRetryWindowMs;
+	for (uint32_t poll = 6 + Ax25Link::T1Ms; poll < deadline; poll += Ax25Link::T1Ms) {
+		f.bank.expire(poll);
+		CHECK(f.sent.back().segment == 1 && f.sent.back().frame.control.type == AX25_RR &&
+		      f.sent.back().frame.control.poll_final);
+		f.bank.txComplete(1, true, poll);
+		f.receive(AX25_RNR, 2, false, false, poll + 1);
+		CHECK(f.bank[0].buffered() == 1 && f.bank[0].down().peerIsBusy());
+	}
+	CHECK(f.bank.nextWake(deadline - 1) == 1);
+	f.bank.expire(deadline);
+	CHECK(f.bank[0].up().state() == State::Disconnecting && f.bank[0].down().state() == State::Disconnecting);
+	CHECK(f.bank[0].buffered() == 0);
 }

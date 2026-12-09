@@ -827,15 +827,15 @@ void checkUaTiming(bool lateRx)
 		a.complete();
 	}
 	CHECK(a.radio.sent.size() == 3 && a.clock.now == 20400);
-	b.radio.airtime = 102;
-	b.clock.now = lateRx ? 20051 : 19991;
+	b.radio.airtime = lateRx ? 102 : 302;
+	b.clock.now = lateRx ? 20051 : 0;
 	b.dispatcher.sendPacket(b.packet(), 0);
 	b.dispatcher.loop();
 	b.clock.now += 102;
 	b.complete();
 	b.radio.airtime = 100;
-	b.clock.now = lateRx ? 20460 : 20400;
-	b.radio.incoming.push_back(a.radio.sent.back());
+	b.clock.now = lateRx ? 20460 : 400;
+	b.radio.incoming.push_back(lateRx ? a.radio.sent.back() : a.radio.sent.front());
 	b.dispatcher.loop();
 	CHECK(b.link.state() == State::Accepting && b.radio.sent.size() == 1);
 

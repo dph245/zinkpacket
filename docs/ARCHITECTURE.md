@@ -335,6 +335,12 @@ with Final clear to recover a peer that already opened the link. Session
 changes clear the receive mailbox. WA8DED reports status 13 when local
 receive backpressure overlaps an open REJ.
 
+A setup UA can use the full T1/N2 retry window. It stays in the shared
+queue with a deadline measured from the first SABM. A matching retry
+keeps that deadline. Established relay pairs use a monotonic idle
+deadline based on progress in either direction. Idle expiry releases
+both segments via the normal DISC path.
+
 The [WA8DED adapter](ZINKPACKET_SPRINT_10.md) can take over the Heltec
 BLE profile's AX.25 UART at an idle boundary. The adapter parses host
 requests on the mesh thread and maps the four link contexts to channels 1–4.
