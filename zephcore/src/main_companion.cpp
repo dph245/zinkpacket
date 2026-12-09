@@ -969,6 +969,11 @@ template<uint8_t Slot>
 static void ax25_link_completed(bool sent, uint32_t now);
 
 static Ax25TxPool ax25_tx_pool;
+static bool ax25_airtime_held()
+{
+	return companion_mesh.txAirtimeHeld();
+}
+
 static Ax25Links ax25_links(ax25_tx_pool, [](uint8_t slot, const ax25_frame &frame, bool tracked, uint32_t lifetime) {
 	static constexpr void (*callbacks[])(bool, uint32_t) = {
 		ax25_link_completed<0>, ax25_link_completed<1>, ax25_link_completed<2>, ax25_link_completed<3>,
@@ -978,7 +983,7 @@ static Ax25Links ax25_links(ax25_tx_pool, [](uint8_t slot, const ax25_frame &fra
 	size_t length;
 	return ax25_encode(&frame, bytes, sizeof(bytes), &length) == AX25_OK &&
 		companion_mesh.queueAx25Link(bytes, length, tracked ? callbacks[slot] : nullptr, lifetime, slot);
-}, [](uint8_t slot, bool queuedOnly) { return companion_mesh.cancelAx25LinkTx(queuedOnly, slot); });
+}, [](uint8_t slot, bool queuedOnly) { return companion_mesh.cancelAx25LinkTx(queuedOnly, slot); }, ax25_airtime_held);
 
 template<uint8_t Segment>
 static void ax25_digi_completed(bool sent, uint32_t now);
@@ -1014,7 +1019,7 @@ Ax25Digis ax25_digi(ax25_tx_pool, [](uint8_t segment, const ax25_frame &frame, b
 }, [](uint8_t firstSegment) {
 	companion_mesh.cancelAx25LinkTx(false, AX25_DIGI_REPLY_BASE + firstSegment);
 	companion_mesh.cancelAx25LinkTx(false, AX25_DIGI_REPLY_BASE + firstSegment + 1);
-});
+}, ax25_airtime_held);
 } // namespace
 
 template<uint8_t Segment>

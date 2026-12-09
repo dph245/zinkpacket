@@ -20,8 +20,9 @@ public:
 	// Tracked frames receive one terminal transmit result for their slot.
 	using Send = bool (*)(uint8_t, const ax25_frame &, bool, uint32_t);
 	using Cancel = bool (*)(uint8_t, bool);
-	Ax25Link(Ax25TxPool &pool, Send send, Cancel cancel, uint8_t slot = 0)
-		: pool(pool), send(send), cancel(cancel), slot(slot) {}
+	using AirtimeHeld = bool (*)();
+	Ax25Link(Ax25TxPool &pool, Send send, Cancel cancel, uint8_t slot = 0, AirtimeHeld airtimeHeld = nullptr)
+		: pool(pool), send(send), cancel(cancel), airtimeHeld(airtimeHeld), slot(slot) {}
 	~Ax25Link() { releaseData(txCount); }
 	Ax25Link(const Ax25Link &) = delete;
 	Ax25Link &operator=(const Ax25Link &) = delete;
@@ -51,7 +52,8 @@ public:
 	unsigned txOutstanding() const { return (vs - va) & 7; }
 	bool dataPending() const { return txCount != 0; }
 	bool canSendData() const {
-		return current == State::Up && !drainBeforeDisconnect && !pollOutstanding && txCount < maxFrame();
+		return current == State::Up && !drainBeforeDisconnect && !pollOutstanding &&
+			!recoveryPollPending && txCount < maxFrame();
 	}
 	uint8_t maxFrame() const {
 		return !manualWindow && (adaptive == Adaptation::MaxFrame || adaptive == Adaptation::Both)
@@ -104,7 +106,9 @@ private:
 	uint32_t t3Remaining(uint32_t now, uint32_t interval) const;
 	void tryAnswer(uint32_t now);
 	bool answering() const { return current == State::Accepting || current == State::Releasing; }
-	bool sendInformation(const uint8_t *data, size_t length, const uint8_t *pid, uint8_t pidLength);
+	bool sendInformation(const uint8_t *data, size_t length, const uint8_t *pid, uint8_t pidLength,
+			     bool waitForEntry = false);
+	void cancelPoolWait() { pool.cancelWait(slot); }
 	void setReceiveMode(ReceiveMode mode, uint32_t now);
 	void releaseReceive(uint32_t now);
 	bool queueData();
@@ -125,6 +129,7 @@ private:
 	Ax25TxPool &pool;
 	Send send;
 	Cancel cancel;
+	AirtimeHeld airtimeHeld;
 	uint8_t slot;
 	ax25_address local{};
 	Route route;
@@ -142,7 +147,8 @@ private:
 	bool manualWindow = false;
 	uint16_t srtt = 0, rttVar = 0, estimatedT1 = T1Ms, armedT1 = T1Ms;
 	uint8_t recoveryCount = 0;
-	bool dataAdmissionPending = false;
+	bool dataAdmissionPending = false, recoveryPollPending = false;
+	static constexpr uint32_t LocalAdmissionMs = 10000;
 	uint32_t dataAdmissionStarted = 0, dataAdmissionAttempted = 0;
 	bool pollOutstanding = false, peerBusy = false, localBusy = false, rejectSent = false;
 	bool receivedInSequence = false;
@@ -163,11 +169,11 @@ private:
 // The mesh thread owns the bank and its independent links.
 class Ax25Links {
 public:
-	Ax25Links(Ax25TxPool &pool, Ax25Link::Send send, Ax25Link::Cancel cancel)
-		: links{{pool, send, cancel, 0}, {pool, send, cancel, 1},
-			{pool, send, cancel, 2}, {pool, send, cancel, 3},
-			{pool, send, cancel, 4}, {pool, send, cancel, 5},
-			{pool, send, cancel, 6}, {pool, send, cancel, 7}} {}
+	Ax25Links(Ax25TxPool &pool, Ax25Link::Send send, Ax25Link::Cancel cancel, Ax25Link::AirtimeHeld held = nullptr)
+		: links{{pool, send, cancel, 0, held}, {pool, send, cancel, 1, held},
+			{pool, send, cancel, 2, held}, {pool, send, cancel, 3, held},
+			{pool, send, cancel, 4, held}, {pool, send, cancel, 5, held},
+			{pool, send, cancel, 6, held}, {pool, send, cancel, 7, held}} {}
 
 	Ax25Link &operator[](unsigned slot) { return links[slot]; }
 	const ax25_address &localAddress() const { return links[0].localAddress(); }

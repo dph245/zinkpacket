@@ -340,7 +340,9 @@ one-shot event wakes the mesh thread at the earliest link deadline.
 The windows hold indices into one 48-entry AX.25 TX pool, separate
 from the radio packet pool. Each of the 24 segments has one
 guaranteed entry. The remaining 24 entries can be borrowed up to
-the configured MAXFRAME. A refused write has no claim on the pool.
+the configured MAXFRAME. Additional entries go in round-robin
+order to relay segments waiting with a retained frame. A refused
+host write has no claim on the pool or the wait order.
 A relay retains its receive mailbox until the egress window accepts
 the frame. It advertises RNR while waiting for credit.
 [Sprint 27](ZINKPACKET_SPRINT_27.md)
@@ -359,7 +361,10 @@ When the segment has no pending I frame or enquiry, T3 expiry queues
 an RR/P or RNR/P. Radio completion starts T1, and a valid Final ends
 recovery and restarts T3. An intelligent relay checks both established
 segments independently. A terminal link failure closes both segments
-through the existing DISC path.
+through the existing DISC path. A full radio queue during an
+airtime hold defers local admission of accepted I frames and
+recovery polls. Local admission retries leave the link's T1/N2
+recovery budget available to on-air attempts.
 
 Local links and intelligent relay segments record data acknowledgments,
 I-frame retransmissions and smoothed RTT. A cumulative acknowledgment
