@@ -33,6 +33,7 @@ dient `JHOST0`. Nach dem Verbindungsabbau und Beenden des Hosts stellt
 | Info-Frame des Hosts, Typ 0 | Nutzdaten für eine aktive Verbindung einreihen |
 | `@B`, `Y`, `V` | Sendebereitschaft, Kanalzahl und Kennung abfragen |
 | `O [1–7]` | MAXFRAME-Obergrenze annehmen oder das wirksame Fenster von einem I-Frame abfragen. Seit [Sprint 20](ZINKPACKET_SPRINT_20.md). |
+| `M [IUSC\|N]` | Monitor einstellen oder abfragen. Die Monitorabfrage erfolgt über `G` auf Kanal 0. Seit [Sprint 21](ZINKPACKET_SPRINT_21.md). |
 
 Der TNC liefert Linkmeldungen mit Antwortcode 3 und binäre Nutzdaten
 mit Antwortcode 7 auf Polling. Kanal 0 verarbeitet globale Abfragen.

@@ -158,6 +158,12 @@ bool Dispatcher::isAdminPacket(const Packet* pkt) {
          t == PAYLOAD_TYPE_ANON_REQ || t == PAYLOAD_TYPE_CONTROL;
 }
 
+// ZEPHCORE: use the same extended fallback for received and queued frames.
+static bool decodeAx25Fallback(ax25_result result, const uint8_t* raw, size_t length, ax25_frame& frame) {
+  return (result == AX25_UNEXPECTED_INFORMATION || result == AX25_TRUNCATED) &&
+      ax25_decode_extended(raw, length, &frame) == AX25_OK;
+}
+
 void Dispatcher::loop() {
   // ZEPHCORE: noise-floor sampling, the radio stall watchdog and AGC hygiene run
   // from maintenanceLoop() on their own deadlines, not on every loop() pass.
@@ -172,6 +178,16 @@ void Dispatcher::loop() {
       _radio->onSendFinished();
       if (outbound->_zc_ax25_tx) {
         n_sent_ax25++;
+#if defined(CONFIG_ZEPHCORE_WA8DED)
+        // ZEPHCORE: report the actual transmitted bytes, including any VIA H bit.
+        if (ax25_monitor) {
+          ax25_frame frame;
+          const uint8_t* raw = outbound->payload;
+          const size_t length = outbound->payload_len;
+          const auto result = ax25_decode(raw, length, &frame);
+          if (result == AX25_OK || decodeAx25Fallback(result, raw, length, frame)) ax25_monitor(frame, true);
+        }
+#endif
         finishAx25LinkTx(outbound, true);  // ZEPHCORE: only a consumed TX_DONE starts T1
       } else {
         logTx(outbound, 2 + outbound->getPathByteLen() + outbound->payload_len);
@@ -334,9 +350,11 @@ void Dispatcher::digipeatAx25(const uint8_t* raw, size_t length, const ax25_fram
 bool Dispatcher::handleAx25Rx(const uint8_t* raw, int len) {
   ax25_frame frame;
   const ax25_result result = ax25_decode(raw, len, &frame);
-  const bool extended = (result == AX25_UNEXPECTED_INFORMATION || result == AX25_TRUNCATED) &&
-      ax25_decode_extended(raw, len, &frame) == AX25_OK;
+  const bool extended = decodeAx25Fallback(result, raw, len, frame);
   if (result == AX25_OK || extended) {
+#if defined(CONFIG_ZEPHCORE_WA8DED)
+    if (ax25_monitor) ax25_monitor(frame, false);  // ZEPHCORE: independent of AX.25 ownership
+#endif
     const bool segmented = ax25_digi_rx && ax25_digi_rx(frame, extended);
     if (ax25_link_rx) {
       if (!extended && !segmented) ax25_link_rx(frame);
@@ -802,9 +820,7 @@ bool Dispatcher::queueAx25Frame(const uint8_t* frame, size_t length, void (*done
   ax25_frame decoded;
   if (length > MAX_PACKET_PAYLOAD) return false;
   const auto result = ax25_decode(frame, length, &decoded);
-  if (result != AX25_OK &&
-      ((result != AX25_UNEXPECTED_INFORMATION && result != AX25_TRUNCATED) ||
-       ax25_decode_extended(frame, length, &decoded) != AX25_OK)) {
+  if (result != AX25_OK && !decodeAx25Fallback(result, frame, length, decoded)) {
     return false;
   }
   return queueValidAx25Frame(frame, length, done, lifetime, 0, slot);

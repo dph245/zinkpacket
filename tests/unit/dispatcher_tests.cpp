@@ -233,6 +233,7 @@ TEST(dispatch_ax25_cad, "UNIT-DISPATCH-AX25-003", "AX.25 retries CAD, charges un
     f.dispatcher.tx_band = {902000000, 928000000, 90};
     f.dispatcher.window = 10000;
     f.begin(10);
+    f.dispatcher.setAx25Monitor([](const ax25_frame&, bool) { CHECK(false); });
     f.radio.frequency = 900000000;
     CHECK(!f.dispatcher.queueAx25(ax25Ui, sizeof(ax25Ui)));
     f.radio.frequency = 915000000;
@@ -382,17 +383,28 @@ TEST(dispatch_digipeat_ui, "UNIT-DISPATCH-AX25-010", "UI digipeating changes onl
 	expected[expected.size() - 2] = uint8_t(fcs);
 	expected.back() = uint8_t(fcs >> 8);
 	static std::vector<uint8_t> hostBytes;
+	static std::vector<std::pair<bool, bool>> monitor;
 	hostBytes.clear();
+	monitor.clear();
+	f.dispatcher.setAx25Monitor([](const ax25_frame& frame, bool sent) {
+		CHECK(frame.control.type == AX25_UI && frame.address_count == 4);
+		monitor.emplace_back(sent, frame.addresses[3].address_flag);
+	});
 	f.dispatcher.setAx25RxCallback([](const uint8_t* body, size_t length) {
 		hostBytes.assign(body, body + length);
 	});
 	f.radio.incoming.push_back(input);
+	auto bad = input;
+	bad.back() ^= 1;
+	f.radio.incoming.push_back(bad);
 	f.radio.incoming.push_back({0x3e, 0, 'M'});
 	f.dispatcher.loop();
 	CHECK(hostBytes == std::vector<uint8_t>(input.begin(), input.end() - 2));
 	CHECK(f.dispatcher.received.size() == 1 && f.dispatcher.received.front().payload[0] == 'M');
 	CHECK(f.radio.sent == std::vector<std::vector<uint8_t>>{expected});
+	CHECK(monitor.size() == 1 && monitor[0] == std::make_pair(false, false));
 	f.complete();
+	CHECK(monitor.size() == 2 && monitor[1] == std::make_pair(true, true));
 	CHECK(f.dispatcher.getNumSentAx25() == 1 && f.dispatcher.getTotalAirTime() == 100);
 	CHECK(f.pool.getFreeCount() == 32);
 }

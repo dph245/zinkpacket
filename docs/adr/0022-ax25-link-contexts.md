@@ -25,6 +25,13 @@ same slots. WA8DED link notifications use one bounded status queue per
 channel. Transparent KISS owns AX.25 by default at boot. An ownership change
 requires all link slots down and an idle AX.25 transmit path.
 
+WA8DED channel 0 has a separate, bounded monitor FIFO. The Dispatcher
+reports decoded RX and confirmed TX independently of frame ownership.
+The adapter copies the data and drops new monitor observations when its
+FIFO is full. A header that advertises a payload keeps its entry until
+the host polls that payload. Monitoring shares neither the packet pool
+nor the receive mailbox of a connected channel.
+
 ## Consequences
 
 The endpoint needs no heap for its data path. A busy peer can occupy its

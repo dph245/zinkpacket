@@ -353,6 +353,12 @@ The first WA8DED `D` stops new host data and waits for acknowledgement
 of accepted data before sending DISC. A second `D` during the drain
 forces DISC. `G` can still retrieve unread data after either local
 release or remote DISC.
+WA8DED `M` configures a passive monitor with four FIFO entries.
+The Dispatcher observes valid AX.25 reception before it assigns link
+ownership, and reports transmission at TX_DONE with the final VIA
+bits. The monitor copies decoded frames and publishes them only
+in response to host polls on channel 0. A full FIFO drops new
+observations and retains any payload already announced to the host.
 The UART stays in transparent KISS mode by default.
 
 The Dispatcher runs a tight loop:
