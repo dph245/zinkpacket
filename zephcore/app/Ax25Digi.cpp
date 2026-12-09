@@ -122,7 +122,13 @@ bool Ax25Digi::receive(const ax25_frame &frame, const ax25_address &digi, bool e
 			restarting = true;
 		}
 	}
+	const auto received = link.dataReceived();
+	const auto acknowledged = link.txAcknowledged();
+	const bool wasBlocked = link.peerIsBusy();
 	link.receive(direct, now);
+	if (link.state() == State::Up &&
+	    (link.dataReceived() != received || link.txAcknowledged() != acknowledged ||
+	     (link.dataPending() && wasBlocked && !link.peerIsBusy()))) lastProgress = now;
 	advance(now);
 	return true;
 }
@@ -168,6 +174,8 @@ void Ax25Digi::advance(uint32_t now)
 	const bool releasing = upstreamRelease.pending || downstreamRelease.pending;
 	if (!releasing && upstream.state() == State::Down && downstream.state() == State::Down) inUse = false;
 	const bool ready = !releasing && upstream.state() == State::Up && downstream.state() == State::Up;
+	if (ready && !idleArmed) lastProgress = now;
+	idleArmed = ready;
 	const auto mode = ready ? Ax25Link::ReceiveMode::Forward : Ax25Link::ReceiveMode::Held;
 	upstream.setReceiveMode(mode, now);
 	downstream.setReceiveMode(mode, now);
@@ -208,18 +216,33 @@ void Ax25Digi::txComplete(uint8_t segment, bool sent, uint32_t now)
 	advance(now);
 }
 
-void Ax25Digi::expire(uint32_t now)
+uint32_t Ax25Digi::idleRemaining(uint32_t now, uint32_t idleTimeout) const
+{
+	if (!idleArmed || !idleTimeout) return Ax25Link::NoWake;
+	if (buffered() && idleTimeout < Ax25Link::SetupRetryWindowMs) idleTimeout = Ax25Link::SetupRetryWindowMs;
+	const auto elapsed = now - lastProgress;
+	return elapsed < idleTimeout ? idleTimeout - elapsed : 0;
+}
+
+void Ax25Digi::expire(uint32_t now, uint32_t idleTimeout, ClearReplies clearReplies)
 {
 	upstream.expire(now);
 	downstream.expire(now);
+	if (idleRemaining(now, idleTimeout) == 0) {
+		if (clearReplies) clearReplies(upstream.slot);
+		close(upstream, upstreamRelease, now);
+		close(downstream, downstreamRelease, now);
+	}
 	advance(now);
 }
 
-uint32_t Ax25Digi::nextWake(uint32_t now) const
+uint32_t Ax25Digi::nextWake(uint32_t now, uint32_t idleTimeout) const
 {
 	uint32_t wake = upstream.nextWake(now);
 	const auto downstreamWake = downstream.nextWake(now);
 	if (downstreamWake < wake) wake = downstreamWake;
+	const auto idleWake = idleRemaining(now, idleTimeout);
+	if (idleWake < wake) wake = idleWake;
 	const Release *releases[] = {&upstreamRelease, &downstreamRelease};
 	for (const auto *release : releases) {
 		if (!release->pending) continue;
@@ -312,7 +335,7 @@ void Ax25Digis::expire(uint32_t now)
 {
 	for (auto &pair : pairs) {
 		if (!pair.active()) continue;
-		pair.expire(now);
+		pair.expire(now, idleTimeout, clearReplies);
 		retire(pair);
 	}
 }
@@ -321,7 +344,7 @@ uint32_t Ax25Digis::nextWake(uint32_t now) const
 {
 	uint32_t soonest = Ax25Link::NoWake;
 	for (const auto &pair : pairs) {
-		const uint32_t delay = pair.nextWake(now);
+		const uint32_t delay = pair.nextWake(now, idleTimeout);
 		if (delay < soonest) soonest = delay;
 	}
 	return soonest;

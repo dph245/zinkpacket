@@ -91,3 +91,21 @@ This explicitly terminates the affected pair before reuse. An I frame
 which is still pending could already have reached its destination
 without an acknowledgement, so the relay does not replay it in a new
 session. Pending supervisory replies from the old session are cleared.
+
+## Shared radio holds and idle pairs
+
+An intelligent SABM answer uses a maximum of `(N2 + 1) × T1`
+from receipt of the first matching SABM. A repeat with the same P/F
+keeps the existing queue entry. A change of P/F can replace an unsent
+entry within the original deadline. The Dispatcher checks airtime and
+the remaining deadline before TX. Local endpoints use the same setup
+window. DISC answers keep their existing T1 window.
+
+An established pair starts an idle timer when both segments are ready.
+An accepted new I frame or an acknowledgement progressing the transmit
+window refreshes it. With pending data, the end of peer busy also
+refreshes it. Retries and polls without progress leave the timer alone.
+A buffered pair gets at least one full T1/N2 retry window.
+Expiry clears pending supervisory replies, closes both segments with
+DISC and frees the slot through the existing release path. The default
+runtime threshold is ten minutes and can be changed or disabled locally.

@@ -404,6 +404,8 @@ A Companion with the AX.25 link capability also has these local commands.
 | `set ax25.digi.mode transparent\|intelligent` | Selects the runtime mode. At boot it is `transparent`. Set the relay callsign with `set ax25.digi CALL[-SSID]`. |
 | `get ax25.digi.links` | Shows active segmented pairs, capacity and occupied data buffers across all pairs. |
 | `get ax25.digi.link [1-4]` | Shows endpoint callsigns, both states, downstream command attempts and occupied buffers for one pair. Omitting the slot selects 1. |
+| `get ax25.digi.idle` | Shows the idle timeout in seconds or `off`. The boot default is 600 seconds. |
+| `set ax25.digi.idle SECONDS\|off` | Sets the runtime timeout for established intelligent pairs. Pair establishment, a newly accepted or acknowledged I frame and the end of peer busy with buffered data reset its age. With buffered data, expiry waits at least 30 seconds from progress. |
 
 Intelligent mode handles up to four segmented modulo-8 link pairs.
 Each direction forwards I frames in sequence and signals receive busy

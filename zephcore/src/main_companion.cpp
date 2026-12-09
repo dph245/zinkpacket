@@ -1141,6 +1141,27 @@ static bool ax25_link_cli(const char *line, char *reply)
 		strcpy(reply, ax25_digi_intelligent ? "> intelligent" : "> transparent");
 		return true;
 	}
+	if (strcmp(line, "get ax25.digi.idle") == 0) {
+		const auto seconds = ax25_digi.getIdleTimeout() / 1000;
+		if (seconds) snprintf(reply, CLI_REPLY_SIZE, "> %u", (unsigned)seconds);
+		else strcpy(reply, "> off");
+		return true;
+	}
+	constexpr char setDigiIdle[] = "set ax25.digi.idle ";
+	if (strncmp(line, setDigiIdle, sizeof(setDigiIdle) - 1) == 0) {
+		const char *arg = line + sizeof(setDigiIdle) - 1;
+		char *end;
+		const auto seconds = strtoul(arg, &end, 10);
+		const bool off = strcmp(arg, "off") == 0;
+		if (!off && (*arg < '0' || *arg > '9' || *end || !seconds || seconds > INT32_MAX / 1000)) {
+			strcpy(reply, "Usage: set ax25.digi.idle SECONDS | off");
+		} else {
+			ax25_digi.setIdleTimeout(off ? 0 : seconds * 1000);
+			update_ax25_timer();
+			strcpy(reply, "OK");
+		}
+		return true;
+	}
 	if (strcmp(line, "get ax25.digi.links") == 0) {
 		snprintf(reply, CLI_REPLY_SIZE, "active=%u capacity=%u buffers=%u",
 			 ax25_digi.active(), (unsigned)AX25_DIGI_CONTEXTS, ax25_digi.buffered());

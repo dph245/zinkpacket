@@ -171,7 +171,7 @@ TEST(ax25_link_late_reply, "UNIT-AX25-LINK-004", "Crossed SABM, late Final cance
 	queueAvailable = false;
 	a.receive(inbound(AX25_SABM, true, true), 0);
 	CHECK(a.state() == State::Accepting && !a.connect(peer));
-	a.expire(Ax25Link::T1Ms);
+	a.expire(Ax25Link::SetupRetryWindowMs);
 	CHECK(a.state() == State::Down && a.result() == Result::Timeout);
 }
 
@@ -340,14 +340,14 @@ TEST(ax25_link_delayed_answer, "UNIT-AX25-LINK-005", "A queued SABM answer canno
 	const uint32_t start = UINT32_MAX - 100;
 	a.receive(inbound(AX25_SABM, true, true), start);
 	CHECK(a.state() == State::Accepting && !a.timerRunning());
-	a.expire(start + Ax25Link::T1Ms - 1);
+	a.expire(start + Ax25Link::SetupRetryWindowMs - 1);
 	CHECK(a.waitingForTx());
-	a.expire(start + Ax25Link::T1Ms);
+	a.expire(start + Ax25Link::SetupRetryWindowMs);
 	CHECK(a.state() == State::Down && a.result() == Result::Timeout && cancelled == 1);
-	a.txComplete(true, start + Ax25Link::T1Ms + 1);
+	a.txComplete(true, start + Ax25Link::SetupRetryWindowMs + 1);
 	CHECK(a.state() == State::Down);
-	a.receive(inbound(AX25_SABM, true, true), start + Ax25Link::T1Ms + 2);
-	a.txComplete(true, start + Ax25Link::T1Ms + 3);
+	a.receive(inbound(AX25_SABM, true, true), start + Ax25Link::SetupRetryWindowMs + 2);
+	a.txComplete(true, start + Ax25Link::SetupRetryWindowMs + 3);
 	CHECK(a.state() == State::Up);
 }
 

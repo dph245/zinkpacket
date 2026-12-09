@@ -10,6 +10,7 @@ public:
 	static constexpr uint32_t T1Ms = 10000;
 	static constexpr uint32_t T2Ms = 1000;
 	static constexpr unsigned N2 = 2;
+	static constexpr uint32_t SetupRetryWindowMs = (N2 + 1) * T1Ms;
 	static constexpr size_t MaxInfo = AX25_MAX_FRAME_SIZE - AX25_MIN_FRAME_SIZE - 1;
 
 	// Tracked frames receive one terminal transmit result for their slot.
@@ -75,6 +76,7 @@ private:
 	bool disconnect(bool closeSetup, bool deferWhenFull);
 	bool emit(const Route &to, ax25_frame_type type, bool command, bool pf, uint32_t lifetime = 0);
 	void beginAnswer(State state, const ax25_frame &frame, uint32_t now, Result result = Result::None);
+	uint32_t answerTimeout() const;
 	void tryAnswer(uint32_t now);
 	bool answering() const { return current == State::Accepting || current == State::Releasing; }
 	bool sendInformation(const uint8_t *data, size_t length, const uint8_t *pid, uint8_t pidLength);

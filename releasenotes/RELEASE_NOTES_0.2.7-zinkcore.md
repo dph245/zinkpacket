@@ -37,6 +37,9 @@
   frees their buffers. [Sprint 19](../docs/ZINKPACKET_SPRINT_19.md)
   A reset with buffered data is refused and both segments close. A reset
   after delivery rebuilds both segments. [Review-Fix A](../docs/ZINKPACKET_REVIEW_FIX_A.md)
+  Setup replies can wait through shared radio pauses within the AX.25
+  retry window. Quiet pairs release both links after a configurable
+  idle timeout. [Review-Fix B](../docs/ZINKPACKET_REVIEW_FIX_B.md)
 
 - `set radio.txband` configures one regional TX band and airtime limit per
   radio for MeshCore and AX.25. AX.25 is available on radio presets supported

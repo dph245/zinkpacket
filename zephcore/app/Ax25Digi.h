@@ -16,8 +16,8 @@ public:
 		     ClearReplies clearReplies = nullptr);
 	void addPath(uint8_t segment, ax25_frame &frame) const;
 	void txComplete(uint8_t segment, bool sent, uint32_t now);
-	void expire(uint32_t now);
-	uint32_t nextWake(uint32_t now) const;
+	void expire(uint32_t now, uint32_t idleTimeout = 0, ClearReplies clearReplies = nullptr);
+	uint32_t nextWake(uint32_t now, uint32_t idleTimeout = 0) const;
 
 	bool active() const { return inUse; }
 	const Ax25Link &up() const { return upstream; }
@@ -33,6 +33,7 @@ private:
 	bool matches(const ax25_frame &frame, const ax25_address &digi) const;
 	void start(const ax25_frame &frame, uint8_t first);
 	void advance(uint32_t now);
+	uint32_t idleRemaining(uint32_t now, uint32_t idleTimeout) const;
 	struct Release {
 		uint32_t started = 0, attempted = 0;
 		bool pending = false;
@@ -46,8 +47,8 @@ private:
 	bool inUse = false, secondStarted = false, restarting = false;
 	Segment initiating = Upstream;
 	Release upstreamRelease, downstreamRelease;
-	bool forwardPending = false;
-	uint32_t forwardAttempted = 0;
+	bool forwardPending = false, idleArmed = false;
+	uint32_t forwardAttempted = 0, lastProgress = 0;
 };
 
 
@@ -66,6 +67,8 @@ public:
 	uint32_t nextWake(uint32_t now) const;
 	unsigned active() const;
 	unsigned buffered() const;
+	void setIdleTimeout(uint32_t ms) { idleTimeout = ms; }
+	uint32_t getIdleTimeout() const { return idleTimeout; }
 	const Ax25Digi &operator[](unsigned slot) const { return pairs[slot]; }
 
 private:
@@ -75,4 +78,5 @@ private:
 	Ax25Digi pairs[AX25_DIGI_CONTEXTS];
 	Ax25Link::Send send;
 	ClearReplies clearReplies;
+	uint32_t idleTimeout = 600000;
 };

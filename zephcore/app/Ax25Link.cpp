@@ -392,7 +392,16 @@ void Ax25Link::receive(const ax25_frame &frame, uint32_t now)
 
 	if (destination.address_flag) {
 		if (type == AX25_SABM) {
-			if (current == State::Down || (samePeer && (current == State::Up || current == State::Accepting))) {
+			if (samePeer && current == State::Accepting) {
+				// Keep the queued UA's position and original deadline on a retry.
+				if (pf != answerFinal && (!waitingForTx() || cancel(slot, true))) {
+					queued = Tx::None;
+					answerFinal = pf;
+					tryAnswer(now);
+				}
+				return;
+			}
+			if (current == State::Down || (samePeer && current == State::Up)) {
 				beginAnswer(State::Accepting, frame, now);
 			} else {
 				emit(returnRoute(frame), samePeer && current == State::Connecting ? AX25_UA : AX25_DM, false, pf);
@@ -459,9 +468,14 @@ void Ax25Link::beginAnswer(State state, const ax25_frame &frame, uint32_t now, R
 	tryAnswer(now);
 }
 
+uint32_t Ax25Link::answerTimeout() const
+{
+	return current == State::Accepting ? SetupRetryWindowMs : T1Ms;
+}
+
 void Ax25Link::tryAnswer(uint32_t now)
 {
-	const uint32_t lifetime = timeLeft(now, answerStarted, T1Ms);
+	const uint32_t lifetime = timeLeft(now, answerStarted, answerTimeout());
 	if (!lifetime) {
 		if (waitingForTx() && !cancel(slot, true)) {
 			waitingForAnswerDone = true;
@@ -519,7 +533,7 @@ uint32_t Ax25Link::nextWake(uint32_t now) const
 {
 	if (answering()) {
 		if (waitingForAnswerDone) return NoWake;
-		const uint32_t deadline = timeLeft(now, answerStarted, T1Ms);
+		const uint32_t deadline = timeLeft(now, answerStarted, answerTimeout());
 		const uint32_t retry = waitingForTx() ? NoWake : timeLeft(now, t2Started, T2Ms);
 		return deadline < retry ? deadline : retry;
 	}
