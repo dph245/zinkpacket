@@ -8,8 +8,8 @@
 class Ax25Digi {
 public:
 	using ClearReplies = void (*)(uint8_t);
-	Ax25Digi(Ax25Link::Send send, Ax25Link::Cancel cancel, uint8_t firstSegment = 0)
-		: upstream(send, cancel, firstSegment), downstream(send, cancel, firstSegment + 1)
+	Ax25Digi(Ax25TxPool &pool, Ax25Link::Send send, Ax25Link::Cancel cancel, uint8_t firstSegment = 0)
+		: upstream(pool, send, cancel, firstSegment), downstream(pool, send, cancel, firstSegment + 1)
 	{}
 
 	bool receive(const ax25_frame &frame, const ax25_address &digi, bool extended, uint32_t now,
@@ -56,8 +56,9 @@ private:
 class Ax25Digis {
 public:
 	using ClearReplies = Ax25Digi::ClearReplies;
-	Ax25Digis(Ax25Link::Send send, Ax25Link::Cancel cancel, ClearReplies clearReplies)
-		: pairs{{send, cancel, 0}, {send, cancel, 2}, {send, cancel, 4}, {send, cancel, 6}},
+	Ax25Digis(Ax25TxPool &pool, Ax25Link::Send send, Ax25Link::Cancel cancel, ClearReplies clearReplies)
+		: pairs{{pool, send, cancel, 0}, {pool, send, cancel, 2},
+			{pool, send, cancel, 4}, {pool, send, cancel, 6}},
 		  send(send), clearReplies(clearReplies)
 	{}
 

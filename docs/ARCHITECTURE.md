@@ -330,6 +330,13 @@ with the first unacknowledged I frame. Up to four statically allocated link cont
 callsign. Each link has its own timers and TX result slot. The existing
 one-shot event wakes the mesh thread at the earliest link deadline.
 [ADR 0022](adr/0022-ax25-link-contexts.md).
+The windows hold indices into one 24-entry AX.25 TX pool, separate
+from the radio packet pool. Each of the twelve segments has one
+guaranteed entry. The remaining twelve entries can be borrowed up to
+the configured MAXFRAME. A refused write has no claim on the pool.
+A relay retains its receive mailbox until the egress window accepts
+the frame. It advertises RNR while waiting for credit.
+[Sprint 26](ZINKPACKET_SPRINT_26.md)
 For incoming SABM or DISC, UA is tracked to radio completion. The response
 window limits queued responses. A UA already accepted by the radio keeps its
 completion callback. A late UA after a setup timeout is answered with DM

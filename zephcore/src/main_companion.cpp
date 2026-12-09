@@ -968,7 +968,8 @@ static void update_ax25_timer();
 template<uint8_t Slot>
 static void ax25_link_completed(bool sent, uint32_t now);
 
-static Ax25Links ax25_links([](uint8_t slot, const ax25_frame &frame, bool tracked, uint32_t lifetime) {
+static Ax25TxPool ax25_tx_pool;
+static Ax25Links ax25_links(ax25_tx_pool, [](uint8_t slot, const ax25_frame &frame, bool tracked, uint32_t lifetime) {
 	static constexpr void (*callbacks[])(bool, uint32_t) = {
 		ax25_link_completed<0>, ax25_link_completed<1>, ax25_link_completed<2>, ax25_link_completed<3>,
 	};
@@ -984,7 +985,7 @@ static void ax25_digi_completed(bool sent, uint32_t now);
 namespace {
 bool ax25_digi_intelligent;
 extern Ax25Digis ax25_digi;
-Ax25Digis ax25_digi([](uint8_t segment, const ax25_frame &frame, bool tracked, uint32_t lifetime) {
+Ax25Digis ax25_digi(ax25_tx_pool, [](uint8_t segment, const ax25_frame &frame, bool tracked, uint32_t lifetime) {
 	static constexpr void (*callbacks[])(bool, uint32_t) = {
 		ax25_digi_completed<0>, ax25_digi_completed<1>, ax25_digi_completed<2>, ax25_digi_completed<3>,
 		ax25_digi_completed<4>, ax25_digi_completed<5>, ax25_digi_completed<6>, ax25_digi_completed<7>,
@@ -1153,6 +1154,11 @@ static bool ax25_link_cli(const char *line, char *reply)
 #if IS_ENABLED(CONFIG_ZEPHCORE_WA8DED)
 	if (ax25_uart_cli(line, reply)) return true;
 #endif
+	if (strcmp(line, "get ax25.txpool") == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "used=%u capacity=%u shared=%u shared_capacity=%u",
+			 ax25_tx_pool.used(), Ax25TxPool::Capacity, ax25_tx_pool.sharedUsed(), Ax25TxPool::SharedCapacity);
+		return true;
+	}
 	if (strcmp(line, "get ax25.digi.mode") == 0) {
 		strcpy(reply, ax25_digi_intelligent ? "> intelligent" : "> transparent");
 		return true;
@@ -1326,7 +1332,7 @@ static bool ax25_link_cli(const char *line, char *reply)
 			return true;
 		}
 		static const char *const states[] = {"down", "connecting", "up", "disconnecting", "accepting", "releasing"};
-		static const char *const results[] = {"none", "connected", "released", "refused", "timeout", "tx-failed"};
+		static const char *const results[] = {"none", "connected", "released", "refused", "timeout", "tx-failed", "reset"};
 		const auto &local = ax25_links.localAddress();
 		const auto &peer = ax25_link.peerAddress();
 		snprintf(reply, CLI_REPLY_SIZE,

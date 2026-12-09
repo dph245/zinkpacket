@@ -34,7 +34,8 @@ const ax25_address peer{{'P','E','E','R'}, 4, 2, false};
 
 struct Fixture {
 	TestStream stream;
-	Ax25Links links{[](uint8_t, const ax25_frame &frame, bool, uint32_t) {
+	Ax25TxPool txPool;
+	Ax25Links links{txPool, [](uint8_t, const ax25_frame &frame, bool, uint32_t) {
 		uint8_t bytes[255];
 		size_t length;
 		CHECK(ax25_encode(&frame, bytes, sizeof(bytes), &length) == AX25_OK);
@@ -244,12 +245,35 @@ TEST(wa8ded_drain, "UNIT-WA8DED-011", "First D drains accepted data and a second
 			f.incoming(completion, completion == AX25_I, reverse, sizeof(reverse), 0, peer, 1, false);
 		}
 		CHECK(f.link.state() == Ax25Link::State::Disconnecting && !f.link.dataPending() && radio[14] == 0x53);
+		CHECK(f.txPool.used() == 0 && f.txPool.sharedUsed() == 0);
 		CHECK(f.link.dataReceived() == 0);
 		f.link.txComplete(true, 103);
 		f.incoming(AX25_UA, false);
 		f.cmd(1, "G");
 		f.reply(1, 3, "(1) DISCONNECTED fm PEER-2");
 	}
+}
+
+TEST(wa8ded_reset_pending, "UNIT-WA8DED-019", "Peer reset aborts explicitly and frees TX credit while preserving acknowledged RX data") {
+	Fixture f;
+	f.enter();
+	CHECK(f.links.configure(local));
+	f.incoming(AX25_SABM, true);
+	f.link.txComplete(true, 101);
+	f.cmd(1, "G");
+	f.reply(1, 3, "(1) CONNECTED to PEER-2");
+	const uint8_t reverse[] = {'R'};
+	f.incoming(AX25_I, true, reverse, sizeof(reverse));
+	f.feed({1, 0, 0, 'A'});
+	f.reply({1, 0});
+	CHECK(f.txPool.used() == 1);
+	f.incoming(AX25_SABM, true);
+	CHECK(radio[14] == 0x1f && f.txPool.used() == 0);
+	f.link.txComplete(true, 102);
+	f.cmd(1, "G1");
+	f.reply(1, 3, "(1) LINK FAILURE with PEER-2");
+	f.cmd(1, "G0");
+	f.reply({1, 7, 0, 'R'});
 }
 
 TEST(wa8ded_data, "UNIT-WA8DED-003", "Binary data remain opaque and one write requires capacity for its whole reply") {

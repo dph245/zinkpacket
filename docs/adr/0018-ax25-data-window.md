@@ -56,3 +56,21 @@ The intelligent relay applies one configurable limit independently to
 each segment. Both mechanisms start at one after boot.
 [AX.25 v2.2, §§4.2.3–4.2.4, 4.3.2 and 6.7.2.3](https://files.tapr.org/tech_docs/AX25/AX25.2.2.pdf)
 · [TheFirmware 2.6, command O](https://ralfzimmermann.de/tf26_2.html)
+
+## Sprint 26 amendment
+
+The transmit ring holds indices into a dedicated static pool of 24
+I-frame payloads. Of these, twelve guarantee one entry per endpoint or
+relay segment, even while that segment is idle. A segment can borrow
+up to six additional entries, subject to MAXFRAME and the shared quota.
+A cumulative ACK releases its prefix. A retransmission uses the same
+entry and preserves PID, information and sequence number. The radio
+Dispatcher retains its own encoded copy and its existing packet pool.
+
+The endpoint reports a refused host write at quota exhaustion. The
+relay retains its admitted ingress mailbox and advertises RNR while
+waiting for space. The existing relay retry timer also handles space
+returned by a different link. An ordered disconnect drains accepted
+data. Terminal release returns any remaining entries. A peer SABM
+that would reset a local link with pending TX receives DM, and the host
+receives a link failure. The endpoint mailbox survives that release.

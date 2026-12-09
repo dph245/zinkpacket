@@ -49,7 +49,8 @@ struct Fixture {
 	bool accept = true;
 	bool acceptInformation = true;
 	static Fixture *current;
-	Ax25Digi digi{
+	Ax25TxPool txPool;
+	Ax25Digi digi{txPool,
 		[](uint8_t segment, const ax25_frame &frame, bool tracked, uint32_t) {
 			if (!current->accept || (!current->acceptInformation && frame.control.type == AX25_I)) return false;
 			auto routed = frame;
@@ -361,7 +362,8 @@ struct DigiBankFixture {
 	std::vector<Transmission> sent;
 	std::vector<uint8_t> cleared;
 	static DigiBankFixture *current;
-	Ax25Digis bank{
+	Ax25TxPool txPool;
+	Ax25Digis bank{txPool,
 		[](uint8_t segment, const ax25_frame &frame, bool, uint32_t lifetime) {
 			auto routed = frame;
 			if (segment < AX25_DIGI_SEGMENTS) {
@@ -424,6 +426,44 @@ TEST(ax25_digi_window, "UNIT-AX25-SEGMENT-019", "MAXFRAME two buffers one direct
 	ack.control.receive_sequence = 3;
 	CHECK(f.bank.receive(ack, relay, false, 17));
 	CHECK(f.bank.buffered() == 0);
+}
+
+TEST(ax25_digi_tx_pool_pressure, "UNIT-AX25-SEGMENT-020", "An intelligent relay holds its mailbox until a different link releases shared TX credit") {
+	DigiBankFixture f;
+	const auto enqueue = +[](uint8_t, const ax25_frame &, bool, uint32_t) { return true; };
+	const auto cancel = +[](uint8_t, bool) { return true; };
+	Ax25Link one(f.txPool, enqueue, cancel), two(f.txPool, enqueue, cancel);
+	auto setup = incoming(AX25_SABM, true, true);
+	setup.address_count = 2;
+	for (auto *local : {&one, &two}) {
+		CHECK(local->configure(target));
+		local->receive(setup, 0);
+		local->txComplete(true, 1);
+		local->setMaxFrame(7);
+		for (unsigned i = 0; i < 7; ++i) CHECK(local->sendData(payload, sizeof(payload)));
+	}
+	f.bank.setMaxFrame(7);
+	f.connect(0, 2, 2);
+	f.receive(AX25_I, 2, true, true, 6);
+	f.bank.txComplete(1, true, 7);
+	auto held = incoming(AX25_I, true, true, false);
+	held.control.send_sequence = 1;
+	CHECK(f.bank.receive(held, relay, false, 8));
+	const auto &pair = f.bank[0];
+	CHECK(pair.up().hasRxData() && pair.down().txOutstanding() == 1);
+	CHECK(f.txPool.used() == 15 && f.txPool.sharedUsed() == 12);
+	f.bank.expire(8 + Ax25Link::T2Ms);
+	CHECK(f.sent.back().frame.control.type == AX25_RNR);
+	CHECK(pair.up().hasRxData());
+	one.txComplete(true, 1010);
+	auto ack = incoming(AX25_RR, true, false, false);
+	ack.address_count = 2;
+	ack.control.receive_sequence = 1;
+	one.receive(ack, 1011);
+	CHECK(f.txPool.sharedUsed() == 11);
+	f.bank.expire(8 + 2 * Ax25Link::T2Ms);
+	CHECK(!pair.up().hasRxData() && pair.down().txBuffered() == 2);
+	CHECK(f.txPool.sharedUsed() == 12 && f.sent.back().frame.control.type == AX25_RR);
 }
 
 TEST(ax25_digi_bank_capacity, "UNIT-AX25-SEGMENT-008", "Four route pairs isolate SABM repeats and refuse a fifth on the reverse path") {
@@ -616,7 +656,8 @@ TEST(ax25_digi_setup_under_hold, "UNIT-AX25-SEGMENT-013", "Four SABM survive sha
 	static Ax25Digis *owner;
 	test_support::Fixture fixture;
 	radio = &fixture;
-	Ax25Digis bank{[](uint8_t segment, const ax25_frame &frame, bool tracked, uint32_t lifetime) {
+	Ax25TxPool txPool;
+	Ax25Digis bank{txPool, [](uint8_t segment, const ax25_frame &frame, bool tracked, uint32_t lifetime) {
 		static constexpr void (*callbacks[])(bool, uint32_t) = {
 			+[](bool sent, uint32_t now) { owner->txComplete(0, sent, now); },
 			+[](bool sent, uint32_t now) { owner->txComplete(1, sent, now); },
