@@ -14,6 +14,8 @@ public:
 	static constexpr uint32_t SetupRetryWindowMs = (N2 + 1) * T1Ms;
 	static constexpr size_t MaxInfo = AX25_MAX_FRAME_SIZE - AX25_MIN_FRAME_SIZE - 1;
 	static constexpr uint8_t MaxWindow = 7;
+	enum class Adaptation : uint8_t { Off, T1, MaxFrame, Both };
+	static constexpr uint16_t MinAdaptiveT1Ms = 3000, MaxAdaptiveT1Ms = 30000;
 
 	// Tracked frames receive one terminal transmit result for their slot.
 	using Send = bool (*)(uint8_t, const ax25_frame &, bool, uint32_t);
@@ -51,8 +53,19 @@ public:
 	bool canSendData() const {
 		return current == State::Up && !drainBeforeDisconnect && !pollOutstanding && txCount < maxFrame();
 	}
-	uint8_t maxFrame() const { return windowOverride ? windowOverride : defaultWindow; }
+	uint8_t maxFrame() const {
+		return !manualWindow && (adaptive == Adaptation::MaxFrame || adaptive == Adaptation::Both)
+			? (cleanAcks == 8 ? 2 : 1) : configuredMaxFrame();
+	}
+	uint8_t configuredMaxFrame() const { return windowOverride ? windowOverride : defaultWindow; }
 	void setMaxFrame(uint8_t window, uint32_t now = 0);
+	void setAdaptation(Adaptation mode) { adaptive = mode; }
+	Adaptation adaptation() const { return adaptive; }
+	uint16_t dataT1Ms() const {
+		return adaptive == Adaptation::T1 || adaptive == Adaptation::Both ? estimatedT1 : T1Ms;
+	}
+	uint16_t smoothedRttMs() const { return srtt; }
+	uint32_t dataAcknowledged() const { return ackedData; }
 	bool hasRxData() const { return rxAvailable; }
 	unsigned dataRetries() const { return recoveryCount; }
 	bool peerIsBusy() const { return peerBusy; }
@@ -98,6 +111,8 @@ private:
 	bool startData();
 	void continueData(uint32_t now);
 	bool queuePoll();
+	void sampleRtt(uint32_t elapsed);
+	void noteLoss();
 	void acknowledge(uint8_t nr, uint32_t now);
 	void releaseData(unsigned count);
 	void receiveInformation(const ax25_frame &frame, uint32_t now);
@@ -122,6 +137,10 @@ private:
 	uint8_t vs = 0, va = 0, vr = 0;
 	uint8_t txHead = 0, txCount = 0, replay = 0, queuedSequence = 0;
 	uint8_t defaultWindow = 1, windowOverride = 0;
+	Adaptation adaptive = Adaptation::Off;
+	uint8_t cleanAcks = 0, ambiguous = 0;
+	bool manualWindow = false;
+	uint16_t srtt = 0, rttVar = 0, estimatedT1 = T1Ms, armedT1 = T1Ms;
 	uint8_t recoveryCount = 0;
 	bool dataAdmissionPending = false;
 	uint32_t dataAdmissionStarted = 0, dataAdmissionAttempted = 0;
@@ -134,6 +153,7 @@ private:
 	bool answerFinal = false, waitingForAnswerDone = false;
 	bool setupTimedOut = false, releaseAfterFailure = false, drainBeforeDisconnect = false;
 	uint32_t sentData = 0, repeatedData = 0, receivedData = 0, duplicateData = 0;
+	uint32_t ackedData = 0;
 	uint8_t txWindow[MaxWindow];
 	uint8_t rxData[MaxInfo], rxPid[2];
 	uint8_t rxLength = 0, rxPidLength = 0, rxOffset = 0;
@@ -162,6 +182,8 @@ public:
 	uint32_t getT3Interval() const { return t3Interval; }
 	uint8_t defaultMaxFrame() const { return links[0].defaultWindow; }
 	void setDefaultMaxFrame(uint8_t window);
+	Ax25Link::Adaptation adaptation() const { return links[0].adaptation(); }
+	void setAdaptation(Ax25Link::Adaptation mode);
 
 private:
 	Ax25Link links[AX25_LINK_CONTEXTS];

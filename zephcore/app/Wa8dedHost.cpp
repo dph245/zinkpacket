@@ -403,7 +403,7 @@ void Wa8dedHost::handlePacket(uint32_t now)
 		break;
 	case 'O': {
 		if (!*arg) {
-			const char value[] = {char('0' + (channel ? link.maxFrame() : links.defaultMaxFrame())), 0};
+			const char value[] = {char('0' + (channel ? link.configuredMaxFrame() : links.defaultMaxFrame())), 0};
 			message(Text, value);
 		} else if (*arg >= '1' && *arg <= '7' && !arg[1]) {
 			if (channel) link.setMaxFrame(*arg - '0', now);

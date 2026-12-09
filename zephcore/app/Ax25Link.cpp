@@ -44,7 +44,10 @@ bool Ax25Link::configure(const ax25_address &address)
 	sentAttempts = 0;
 	rxAvailable = false;
 	windowOverride = 0;
-	sentData = repeatedData = receivedData = duplicateData = 0;
+	manualWindow = false;
+	srtt = rttVar = 0;
+	estimatedT1 = T1Ms;
+	sentData = repeatedData = receivedData = duplicateData = ackedData = 0;
 	return true;
 }
 
@@ -118,7 +121,9 @@ bool Ax25Link::connect(const Route &outgoing)
 	    !emit(outgoing, AX25_SABM, true, true)) return false;
 	rxAvailable = false;
 	route = outgoing;
-	if (receiveMode == ReceiveMode::Endpoint) windowOverride = maxFrame();
+	if (receiveMode == ReceiveMode::Endpoint) windowOverride = configuredMaxFrame();
+	srtt = rttVar = 0;
+	estimatedT1 = T1Ms;
 	current = State::Connecting;
 	lastResult = Result::None;
 	setupTimedOut = false;
@@ -178,7 +183,11 @@ void Ax25Link::finish(State state, Result result)
 	vs = va = vr = 0;
 	releaseData(txCount);
 	txHead = replay = recoveryCount = 0;
-	if (state == State::Down && current != State::Down) windowOverride = 0;
+	if (state == State::Down && current != State::Down) {
+		windowOverride = 0;
+		manualWindow = false;
+	}
+	cleanAcks = ambiguous = 0;
 	if (receiveMode != ReceiveMode::Endpoint && !preserveRelayRx) rxAvailable = false;
 	pollOutstanding = peerBusy = localBusy = rejectSent = receivedInSequence = false;
 	current = state;
@@ -238,6 +247,7 @@ void Ax25Link::setMaxFrame(uint8_t window, uint32_t now)
 {
 	if (window > MaxWindow) return;
 	windowOverride = window;
+	manualWindow = window != 0;
 	if (current == State::Up) continueData(now);
 }
 
@@ -303,10 +313,41 @@ void Ax25Link::immediateReply(ax25_frame_type type, bool final, uint32_t now)
 	}
 }
 
+void Ax25Link::sampleRtt(uint32_t elapsed)
+{
+	if (!elapsed) elapsed = 1;
+	const uint32_t sample = elapsed < MaxAdaptiveT1Ms ? elapsed : MaxAdaptiveT1Ms;
+	if (srtt) {
+		const uint32_t error = sample > srtt ? sample - srtt : srtt - sample;
+		rttVar = (3U * rttVar + error + 2) / 4;
+		srtt = (7U * srtt + sample + 4) / 8;
+	} else {
+		srtt = sample;
+		rttVar = (sample + 1) / 2;
+	}
+	const auto estimate = srtt + 4U * rttVar;
+	if (estimate < MinAdaptiveT1Ms) estimatedT1 = MinAdaptiveT1Ms;
+	else estimatedT1 = estimate < MaxAdaptiveT1Ms ? estimate : MaxAdaptiveT1Ms;
+}
+
+void Ax25Link::noteLoss()
+{
+	cleanAcks = 0;
+	ambiguous = txOutstanding();
+}
+
 void Ax25Link::acknowledge(uint8_t nr, uint32_t now)
 {
 	const unsigned count = (nr - va) & 7;
 	if (!count) return;
+	ackedData += count;
+	// One sample per cumulative ACK, from the newest unambiguously acknowledged I frame.
+	if (!ambiguous && !pollOutstanding && !peerBusy) {
+		sampleRtt(now - pool.sentAt[txWindow[(txHead + count - 1) % MaxWindow]]);
+		cleanAcks += count;
+		if (cleanAcks > 8) cleanAcks = 8;
+	}
+	ambiguous = count < ambiguous ? ambiguous - count : 0;
 	if (queued == Tx::Data && unsigned((queuedSequence - va) & 7) < count) cancelQueued();
 	releaseData(count);
 	va = nr;
@@ -317,6 +358,7 @@ void Ax25Link::acknowledge(uint8_t nr, uint32_t now)
 		t1Running = queued != Tx::Poll && txOutstanding() != 0;
 		t1Deferred = false;
 		t1Started = now;
+		armedT1 = dataT1Ms();
 	}
 }
 
@@ -387,6 +429,7 @@ void Ax25Link::receiveSupervisory(const ax25_control &control, bool command, uin
 		} else {
 			t1Running = false;
 			replay = txOutstanding();
+			if (replay) noteLoss();
 		}
 		return;
 	}
@@ -398,6 +441,7 @@ void Ax25Link::receiveSupervisory(const ax25_control &control, bool command, uin
 		}
 		if (queued == Tx::Data || queued == Tx::Poll) cancelQueued();
 		replay = txOutstanding();
+		noteLoss();
 		t1Running = false;
 		++recoveryCount;
 	}
@@ -503,6 +547,7 @@ void Ax25Link::receive(const ax25_frame &frame, uint32_t now)
 		} else if ((type == AX25_RR || type == AX25_RNR || type == AX25_REJ) &&
 			   validAck && (command || !pf || pollOutstanding)) {
 			t3Started = now;
+			if (txOutstanding() && (type == AX25_REJ || (type == AX25_RNR && nr == va))) noteLoss();
 			acknowledge(nr, now);
 			receiveSupervisory(frame.control, command, now);
 		}
@@ -526,7 +571,9 @@ void Ax25Link::beginAnswer(State state, const ax25_frame &frame, uint32_t now, R
 {
 	if (state == State::Accepting) {
 		rxAvailable = false;
-		if (receiveMode == ReceiveMode::Endpoint) windowOverride = maxFrame();
+		if (receiveMode == ReceiveMode::Endpoint) windowOverride = configuredMaxFrame();
+		srtt = rttVar = 0;
+		estimatedT1 = T1Ms;
 	}
 	if (state == State::Releasing && result == Result::None) result = Result::Released;
 	finish(state, result);
@@ -585,6 +632,7 @@ void Ax25Link::txComplete(bool sent, uint32_t now)
 		++sentData;
 		if (!replay) {
 			if (va == vs) recoveryCount = 0;
+			pool.sentAt[txWindow[(txHead + txOutstanding()) % MaxWindow]] = now;
 			vs = nextSequence(vs);
 		} else {
 			++repeatedData;
@@ -592,6 +640,7 @@ void Ax25Link::txComplete(bool sent, uint32_t now)
 		}
 		if (!t1Running) {
 			t1Started = now;
+			armedT1 = dataT1Ms();
 			t1Running = true;
 		}
 		if (remaining(now)) continueData(now);
@@ -602,12 +651,13 @@ void Ax25Link::txComplete(bool sent, uint32_t now)
 		++sentAttempts;
 	}
 	t1Started = now;
+	armedT1 = sentFrame == Tx::Poll && dataPending() ? dataT1Ms() : T1Ms;
 	t1Running = true;
 }
 
 uint32_t Ax25Link::remaining(uint32_t now) const
 {
-	return t1Running ? timeLeft(now, t1Started, T1Ms) : 0;
+	return t1Running ? timeLeft(now, t1Started, armedT1) : 0;
 }
 
 uint32_t Ax25Link::t3Remaining(uint32_t now, uint32_t interval) const
@@ -662,6 +712,12 @@ void Ax25Link::expire(uint32_t now, uint32_t t3Interval)
 	t1Running = false;
 	if (current == State::Up) {
 		dataAdmissionPending = false;
+		if (dataPending()) {
+			noteLoss();
+			if (adaptive == Adaptation::T1 || adaptive == Adaptation::Both) {
+				estimatedT1 = armedT1 < MaxAdaptiveT1Ms / 2 ? 2 * armedT1 : MaxAdaptiveT1Ms;
+			}
+		}
 		if (recoveryCount >= N2) finish(State::Down, Result::Timeout);
 		else if (!queuePoll()) finish(State::Down, Result::TxFailed);
 		else ++recoveryCount;
@@ -739,6 +795,11 @@ void Ax25Links::setDefaultMaxFrame(uint8_t window)
 	if (window && window <= Ax25Link::MaxWindow) {
 		for (auto &link : links) link.defaultWindow = window;
 	}
+}
+
+void Ax25Links::setAdaptation(Ax25Link::Adaptation mode)
+{
+	for (auto &link : links) link.setAdaptation(mode);
 }
 
 uint32_t Ax25Links::nextWake(uint32_t now) const

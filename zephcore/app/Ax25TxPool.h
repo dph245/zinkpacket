@@ -39,6 +39,7 @@ private:
 	}
 
 	Information frames[Capacity];
+	uint32_t sentAt[Capacity];
 	uint64_t occupied = 0;
 	uint8_t shared = 0;
 };

@@ -361,6 +361,20 @@ recovery and restarts T3. An intelligent relay checks both established
 segments independently. A terminal link failure closes both segments
 through the existing DISC path.
 
+Local links and intelligent relay segments record data acknowledgments,
+I-frame retransmissions and smoothed RTT. A cumulative acknowledgment
+samples the newest acknowledged I frame from its radio TX completion.
+Recovery and busy intervals exclude ambiguous samples. The timestamps
+reuse the lifetime of the existing AX.25 TX entries. Independent
+runtime policies for endpoints and intelligent relays can enable data
+T1 adaptation, MAXFRAME adaptation, or both. The policies default to
+off. Adaptive T1 starts at 10 seconds, estimates a 3–30 second interval
+from RTT and variation, and backs off on timeout. Setup, release and
+standalone T3 enquiries keep their timers. Adaptive MAXFRAME starts at
+one, opens to two after eight clean acknowledgments and reduces to one
+on loss or backpressure without discarding buffered frames.
+[Sprint 30](ZINKPACKET_SPRINT_30.md)
+
 The [WA8DED adapter](ZINKPACKET_SPRINT_10.md) can take over the Heltec
 BLE profile's AX.25 UART at an idle boundary. The adapter parses host
 requests on the mesh thread and maps the eight link contexts to channels 1–8.

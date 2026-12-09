@@ -80,3 +80,24 @@ receives a link failure. The endpoint mailbox survives that release.
 The pool holds 48 entries. Twenty-four guarantee one entry per endpoint
 or relay segment. Twenty-four can be borrowed under the same MAXFRAME
 rules. Radio packet allocation and admission limits remain in the Dispatcher.
+
+## Sprint 30 amendment
+
+Record each cumulative acknowledgment and keep an original TX completion
+timestamp alongside each occupied TX entry. Estimate RTT from the newest
+frame acknowledged by a clean I or supervisory frame. Ambiguous
+acknowledgments during recovery or busy do not update the estimate.
+Statistics and both adaptive estimates belong to the segment.
+
+Opt-in data T1 starts at the fixed 10-second setting. Smooth RTT with
+weight 1/8 and absolute deviation with weight 1/4. Use RTT plus four
+deviations, bounded to 3–30 seconds. On data timeout, double the armed
+interval within that limit. Keep N2 and the existing setup, DISC,
+standalone T3 enquiry and local TX admission timers.
+
+Opt-in MAXFRAME starts at one, rises to two after eight clean
+acknowledgments, and returns to one on data timeout, REJ, replay or
+RNR without progress. A reduced window retains accepted frames. A
+manual per-channel WA8DED setting takes precedence through release.
+The endpoint and relay banks each select off, data T1, MAXFRAME
+or both while their links are idle. Both banks start off.
