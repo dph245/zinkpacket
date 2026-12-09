@@ -42,3 +42,10 @@ text uses an existing I-frame window after an incoming UA completes.
 The endpoint needs no heap for its data path. A busy peer can occupy its
 own buffer while another link continues. Transparent digipeating uses
 the existing Dispatcher path and consumes no link context.
+
+## Sprint 27 amendment
+
+The local bank supports eight links. The first free slot accepts an
+incoming connection and the ninth peer receives DM. WA8DED uses
+channels 1–8 for links and channel 0 for monitoring. The extended poll
+on channel 255 reports queues in that same range.

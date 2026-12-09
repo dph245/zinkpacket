@@ -915,11 +915,11 @@ TEST(dispatch_ax25_independent_slots, "UNIT-DISPATCH-AX25-013", "A cancellation 
 	auto done2 = +[](bool sent, uint32_t) { CHECK(sent); ++second; };
 	CHECK(f.dispatcher.queueAx25Link(ax25Ui, sizeof(ax25Ui), done1, 0, 0));
 	CHECK(!f.dispatcher.queueAx25Link(ax25Ui, sizeof(ax25Ui), done1, 0, 0));
-	CHECK(f.dispatcher.queueAx25Link(ax25Ui, sizeof(ax25Ui), done2, 0, 1));
+	CHECK(f.dispatcher.queueAx25Link(ax25Ui, sizeof(ax25Ui), done2, 0, AX25_LINK_CONTEXTS - 1));
 	f.dispatcher.loop();
 	CHECK(!f.dispatcher.cancelAx25LinkTx(true, 0));
-	CHECK(f.dispatcher.cancelAx25LinkTx(true, 1));
-	CHECK(f.dispatcher.queueAx25Link(ax25Ui, sizeof(ax25Ui), done2, 0, 1));
+	CHECK(f.dispatcher.cancelAx25LinkTx(true, AX25_LINK_CONTEXTS - 1));
+	CHECK(f.dispatcher.queueAx25Link(ax25Ui, sizeof(ax25Ui), done2, 0, AX25_LINK_CONTEXTS - 1));
 	f.complete();
 	CHECK(first == 1 && second == 0 && !f.dispatcher.ax25TxIdle());
 	f.complete();
@@ -932,9 +932,10 @@ TEST(dispatcher_segmented_pool_budget, "UNIT-AX25-DIGI-POOL", "Relay responses h
 	f.begin();
 	f.dispatcher.setAx25DigiRx(+[](const ax25_frame &, bool) { return true; });
 	const auto done = +[](bool, uint32_t) {};
-	CHECK(f.dispatcher.queueAx25Link(ax25Ui, sizeof(ax25Ui), done, 0, AX25_LINK_CONTEXTS));
-	CHECK(f.dispatcher.queueAx25Link(ax25Ui, sizeof(ax25Ui), done, 0, AX25_DIGI_REPLY_BASE));
-	CHECK(!f.dispatcher.queueAx25Link(ax25Ui, sizeof(ax25Ui), done, 0, AX25_DIGI_REPLY_BASE));
+	CHECK(f.dispatcher.queueAx25Link(ax25Ui, sizeof(ax25Ui), done, 0, AX25_DIGI_REPLY_BASE - 1));
+	CHECK(f.dispatcher.queueAx25Link(ax25Ui, sizeof(ax25Ui), done, 0, AX25_DIGI_REFUSAL_SLOT - 1));
+	CHECK(!f.dispatcher.queueAx25Link(ax25Ui, sizeof(ax25Ui), done, 0, AX25_DIGI_REFUSAL_SLOT - 1));
+	CHECK(!f.dispatcher.queueAx25Link(ax25Ui, sizeof(ax25Ui), done, 0, AX25_TX_CONTEXTS));
 	std::vector<mesh::Packet *> held;
 	while (f.pool.getFreeCount() > 5) held.push_back(f.dispatcher.obtainNewPacket());
 	CHECK(!f.dispatcher.queueAx25Link(ax25Ui, sizeof(ax25Ui), done, 0, AX25_DIGI_REFUSAL_SLOT));

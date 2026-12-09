@@ -564,7 +564,7 @@ TEST(ax25_link_via_endpoint, "UNIT-AX25-LINK-008", "Only fully repeated frames r
 	CHECK(a.state() == State::Up);
 }
 
-TEST(ax25_link_contexts, "UNIT-AX25-LINK-009", "Four bounded contexts maintain distinct peers and refuse a fifth") {
+TEST(ax25_link_contexts, "UNIT-AX25-LINK-009", "Eight bounded contexts maintain distinct peers and refuse a ninth") {
 	static std::vector<std::pair<uint8_t, ax25_frame>> emitted;
 	emitted.clear();
 	Ax25Links bank(txPool, [](uint8_t slot, const ax25_frame &frame, bool, uint32_t) {
@@ -585,7 +585,7 @@ TEST(ax25_link_contexts, "UNIT-AX25-LINK-009", "Four bounded contexts maintain d
 	bank.receive(inbound(AX25_SABM, true, true, other), 200);
 	CHECK(emitted.back().second.control.type == AX25_DM && emitted.back().second.control.poll_final);
 	CHECK(emitted.back().second.addresses[0].ssid == other.ssid);
-	CHECK(bank[0].peerAddress().ssid == 1 && bank[3].peerAddress().ssid == 4);
+	CHECK(bank[0].peerAddress().ssid == 1 && bank[7].peerAddress().ssid == 8);
 
 	bank.receive(inbound(AX25_DISC, true, true, peer), 300);
 	CHECK(emitted.back().first == 1 && bank[1].state() == State::Releasing);
@@ -593,10 +593,10 @@ TEST(ax25_link_contexts, "UNIT-AX25-LINK-009", "Four bounded contexts maintain d
 	CHECK(!bank.connect(1, "PEER-1"));
 	bank.receive(inbound(AX25_SABM, true, true, other), 302);
 	CHECK(emitted.back().first == 1 && bank[1].state() == State::Accepting);
-	CHECK(bank[0].state() == State::Up && bank[2].state() == State::Up && bank[3].state() == State::Up);
+	CHECK(bank[0].state() == State::Up && bank[2].state() == State::Up && bank[7].state() == State::Up);
 }
 
-TEST(ax25_tx_pool_quota, "UNIT-AX25-DATA-012", "All twelve segments retain one reserved entry when the shared quota is exhausted") {
+TEST(ax25_tx_pool_quota, "UNIT-AX25-DATA-012", "All twenty-four segments retain one reserved entry when the shared quota is exhausted") {
 	Ax25TxPool pool;
 	std::optional<Ax25Link> links[AX25_LINK_CONTEXTS + AX25_DIGI_SEGMENTS];
 	queueAvailable = true;
@@ -612,26 +612,26 @@ TEST(ax25_tx_pool_quota, "UNIT-AX25-DATA-012", "All twelve segments retain one r
 	queueAvailable = false;
 	CHECK(!links[0]->sendData(payload, sizeof(payload)) && pool.used() == 0);
 	queueAvailable = true;
-	for (unsigned i = 0; i < 2; ++i) {
+	for (unsigned i = 0; i < 4; ++i) {
 		for (unsigned j = 0; j < 7; ++j) CHECK(links[i]->sendData(payload, sizeof(payload)));
 	}
-	CHECK(pool.used() == 14 && pool.sharedUsed() == 12);
-	for (unsigned i = 2; i < std::size(links); ++i) {
+	CHECK(pool.used() == 28 && pool.sharedUsed() == 24);
+	for (unsigned i = 4; i < std::size(links); ++i) {
 		CHECK(links[i]->sendData(payload, sizeof(payload)));
 		CHECK(!links[i]->sendData(payload, sizeof(payload)));
 		CHECK(links[i]->txBuffered() == 1);
 	}
-	CHECK(pool.used() == 24);
+	CHECK(pool.used() == 48);
 	links[0]->txComplete(true, 2);
 	links[0]->receive(supervisory(AX25_RR, 1), 3);
-	CHECK(pool.used() == 23 && pool.sharedUsed() == 11);
-	CHECK(links[2]->sendData(payload, sizeof(payload)) && pool.used() == 24);
+	CHECK(pool.used() == 47 && pool.sharedUsed() == 23);
+	CHECK(links[23]->sendData(payload, sizeof(payload)) && pool.used() == 48);
 	links[0]->receive(inbound(AX25_SABM, true, true), 4);
-	CHECK(links[0]->state() == State::Releasing && pool.used() == 18);
+	CHECK(links[0]->state() == State::Releasing && pool.used() == 42);
 	links[0]->txComplete(true, 5);
 	CHECK(links[0]->result() == Result::Reset);
 	links[1]->txComplete(false, 6);
-	CHECK(links[1]->result() == Result::TxFailed && pool.used() == 11);
+	CHECK(links[1]->result() == Result::TxFailed && pool.used() == 35);
 	for (unsigned i = 2; i < std::size(links); ++i) {
 		links[i]->receive(inbound(AX25_DISC, true, true), 7);
 		links[i]->txComplete(true, 8);

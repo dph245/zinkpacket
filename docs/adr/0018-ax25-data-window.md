@@ -74,3 +74,9 @@ returned by a different link. An ordered disconnect drains accepted
 data. Terminal release returns any remaining entries. A peer SABM
 that would reset a local link with pending TX receives DM, and the host
 receives a link failure. The endpoint mailbox survives that release.
+
+## Sprint 27 amendment
+
+The pool holds 48 entries. Twenty-four guarantee one entry per endpoint
+or relay segment. Twenty-four can be borrowed under the same MAXFRAME
+rules. Radio packet allocation and admission limits remain in the Dispatcher.

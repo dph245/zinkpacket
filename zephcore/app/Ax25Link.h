@@ -140,12 +140,14 @@ private:
 	bool rxAvailable = false;
 };
 
-// The mesh thread owns the bank and all four independent links.
+// The mesh thread owns the bank and its independent links.
 class Ax25Links {
 public:
 	Ax25Links(Ax25TxPool &pool, Ax25Link::Send send, Ax25Link::Cancel cancel)
 		: links{{pool, send, cancel, 0}, {pool, send, cancel, 1},
-			{pool, send, cancel, 2}, {pool, send, cancel, 3}} {}
+			{pool, send, cancel, 2}, {pool, send, cancel, 3},
+			{pool, send, cancel, 4}, {pool, send, cancel, 5},
+			{pool, send, cancel, 6}, {pool, send, cancel, 7}} {}
 
 	Ax25Link &operator[](unsigned slot) { return links[slot]; }
 	const ax25_address &localAddress() const { return links[0].localAddress(); }

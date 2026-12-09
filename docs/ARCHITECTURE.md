@@ -279,10 +279,10 @@ reception. Only the addressed endpoint participates in link control.
 See [ADR 0021](adr/0021-ax25-connected-digipeating.md).
 
 On a Companion with the AX.25 link capability, intelligent mode can own
-four explicitly routed modulo-8 pairs in addition to the four local
+eight explicitly routed modulo-8 pairs in addition to the eight local
 endpoint links. A live pair matches both callsigns and SSIDs and the
 full directed VIA list. A repeated SABM uses the same pair. A command
-SABM for a fifth pair or a conflicting route is consumed and receives
+SABM for a ninth pair or a conflicting route is consumed and receives
 a routed DM if the refusal slot is available.
 The relay gives each segment one tracked transmission and one pending
 supervisory response in the shared queue. The bounded refusal slot
@@ -326,17 +326,17 @@ The [data path](ZINKPACKET_SPRINT_24.md) uses modulo-8 sequence numbers,
 an independent transmit window of one to seven I frames and a one-frame
 receive mailbox per link. RR, RNR, REJ and I frames acknowledge a valid prefix
 of transmitted frames. REJ and a ready response to a T1 enquiry resume
-with the first unacknowledged I frame. Up to four statically allocated link contexts share one local
+with the first unacknowledged I frame. Up to eight statically allocated link contexts share one local
 callsign. Each link has its own timers and TX result slot. The existing
 one-shot event wakes the mesh thread at the earliest link deadline.
 [ADR 0022](adr/0022-ax25-link-contexts.md).
-The windows hold indices into one 24-entry AX.25 TX pool, separate
-from the radio packet pool. Each of the twelve segments has one
-guaranteed entry. The remaining twelve entries can be borrowed up to
+The windows hold indices into one 48-entry AX.25 TX pool, separate
+from the radio packet pool. Each of the 24 segments has one
+guaranteed entry. The remaining 24 entries can be borrowed up to
 the configured MAXFRAME. A refused write has no claim on the pool.
 A relay retains its receive mailbox until the egress window accepts
 the frame. It advertises RNR while waiting for credit.
-[Sprint 26](ZINKPACKET_SPRINT_26.md)
+[Sprint 27](ZINKPACKET_SPRINT_27.md)
 For incoming SABM or DISC, UA is tracked to radio completion. The response
 window limits queued responses. A UA already accepted by the radio keeps its
 completion callback. A late UA after a setup timeout is answered with DM
@@ -356,7 +356,7 @@ through the existing DISC path.
 
 The [WA8DED adapter](ZINKPACKET_SPRINT_10.md) can take over the Heltec
 BLE profile's AX.25 UART at an idle boundary. The adapter parses host
-requests on the mesh thread and maps the four link contexts to channels 1–4.
+requests on the mesh thread and maps the eight link contexts to channels 1–8.
 WA8DED `O` reads or sets MAXFRAME per channel. Channel 0 supplies the
 default after release. Boot starts at one. Intelligent relay segments
 use the window configured by `ax25.digi.maxframe` and each maintains its

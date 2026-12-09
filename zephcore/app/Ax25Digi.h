@@ -58,7 +58,9 @@ public:
 	using ClearReplies = Ax25Digi::ClearReplies;
 	Ax25Digis(Ax25TxPool &pool, Ax25Link::Send send, Ax25Link::Cancel cancel, ClearReplies clearReplies)
 		: pairs{{pool, send, cancel, 0}, {pool, send, cancel, 2},
-			{pool, send, cancel, 4}, {pool, send, cancel, 6}},
+			{pool, send, cancel, 4}, {pool, send, cancel, 6},
+			{pool, send, cancel, 8}, {pool, send, cancel, 10},
+			{pool, send, cancel, 12}, {pool, send, cancel, 14}},
 		  send(send), clearReplies(clearReplies)
 	{}
 

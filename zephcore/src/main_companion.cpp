@@ -972,6 +972,7 @@ static Ax25TxPool ax25_tx_pool;
 static Ax25Links ax25_links(ax25_tx_pool, [](uint8_t slot, const ax25_frame &frame, bool tracked, uint32_t lifetime) {
 	static constexpr void (*callbacks[])(bool, uint32_t) = {
 		ax25_link_completed<0>, ax25_link_completed<1>, ax25_link_completed<2>, ax25_link_completed<3>,
+		ax25_link_completed<4>, ax25_link_completed<5>, ax25_link_completed<6>, ax25_link_completed<7>,
 	};
 	uint8_t bytes[MAX_PACKET_PAYLOAD];
 	size_t length;
@@ -989,6 +990,8 @@ Ax25Digis ax25_digi(ax25_tx_pool, [](uint8_t segment, const ax25_frame &frame, b
 	static constexpr void (*callbacks[])(bool, uint32_t) = {
 		ax25_digi_completed<0>, ax25_digi_completed<1>, ax25_digi_completed<2>, ax25_digi_completed<3>,
 		ax25_digi_completed<4>, ax25_digi_completed<5>, ax25_digi_completed<6>, ax25_digi_completed<7>,
+		ax25_digi_completed<8>, ax25_digi_completed<9>, ax25_digi_completed<10>, ax25_digi_completed<11>,
+		ax25_digi_completed<12>, ax25_digi_completed<13>, ax25_digi_completed<14>, ax25_digi_completed<15>,
 	};
 	auto routed = frame;
 	uint8_t slot = AX25_DIGI_REFUSAL_SLOT;
@@ -1214,7 +1217,7 @@ static bool ax25_link_cli(const char *line, char *reply)
 		if (*arg) {
 			++arg;
 			if (*arg < '1' || *arg > '0' + AX25_DIGI_CONTEXTS || arg[1]) {
-				strcpy(reply, "Usage: get ax25.digi.link [1-4]");
+				snprintf(reply, CLI_REPLY_SIZE, "Usage: get ax25.digi.link [1-%u]", unsigned(AX25_DIGI_CONTEXTS));
 				return true;
 			}
 			slot = *arg - '1';
