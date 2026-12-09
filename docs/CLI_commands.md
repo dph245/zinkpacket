@@ -442,7 +442,9 @@ a UART text console.
 | `get ax25.data [channel]` | Shows modulo-8 V(S), V(A) and V(R), pending data, peer busy state and data counters. |
 
 The optional channel is 1–4 and defaults to 1. In WA8DED, `Y` reports
-the four supported channels. Link state and the local callsign are volatile.
+the four supported channels. `O 1` through `O 7` request a MAXFRAME ceiling.
+`O` reports the effective window of one outstanding I frame per link.
+Link state and the local callsign are volatile.
 See [Sprint 8](ZINKPACKET_SPRINT_8.md) for ownership and [Sprint 9](ZINKPACKET_SPRINT_9.md) for data transfer.
 
 ## Companion Extras (ZInkCore only)

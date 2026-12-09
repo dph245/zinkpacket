@@ -15,6 +15,8 @@
 - The ZInkPacket Heltec BLE profile can switch the USB-UART between
   transparent KISS and four-channel WA8DED. The Companion is available
   over BLE. [WA8DED commands and XPacket setup](../docs/ZINKPACKET_SPRINT_10.md)
+  WA8DED accepts XPacket's post-connect MAXFRAME request. The effective
+  window remains one outstanding I frame per link.
 
 - AX.25 waits for on-air UA completion before reporting an incoming
   connection. The reply deadline only cancels queued UA frames. Stations

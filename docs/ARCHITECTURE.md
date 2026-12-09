@@ -338,6 +338,8 @@ receive backpressure overlaps an open REJ.
 The [WA8DED adapter](ZINKPACKET_SPRINT_10.md) can take over the Heltec
 BLE profile's AX.25 UART at an idle boundary. The adapter parses host
 requests on the mesh thread and maps the four link contexts to channels 1–4.
+WA8DED `O` accepts the host's MAXFRAME ceiling and reports the supported
+window of one outstanding I frame per link.
 The UART stays in transparent KISS mode by default.
 
 The Dispatcher runs a tight loop:
