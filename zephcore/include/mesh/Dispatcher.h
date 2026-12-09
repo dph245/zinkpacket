@@ -268,6 +268,10 @@ class Dispatcher {
 #endif
   Ax25LinkTx ax25_link_tx[ax25_tx_contexts]{};
   bool (*ax25_digi_rx)(const ax25_frame&, bool) = nullptr;  // ZEPHCORE: optional segment owner
+#if defined(CONFIG_ZEPHCORE_WA8DED)
+  // ZEPHCORE: borrowed frame view for a passive, mesh-thread observer.
+  void (*ax25_monitor)(const ax25_frame&, bool transmitted) = nullptr;
+#endif
   Ax25LinkTx* findAx25LinkTx(Packet* packet);
   bool queueAx25Frame(const uint8_t* frame, size_t length, void (*done)(bool, uint32_t), uint32_t lifetime = 0, uint8_t slot = 0);
   // ZEPHCORE: submit an already decoded frame, optionally marking a VIA address.
@@ -365,6 +369,9 @@ public:
   bool ax25TxIdle() const;
   void setAx25DigiRx(bool (*callback)(const ax25_frame&, bool)) { ax25_digi_rx = callback; }  // ZEPHCORE
   void setAx25LinkRx(void (*callback)(const ax25_frame&)) { ax25_link_rx = callback; }
+#if defined(CONFIG_ZEPHCORE_WA8DED)
+  void setAx25Monitor(void (*callback)(const ax25_frame&, bool)) { ax25_monitor = callback; }  // ZEPHCORE
+#endif
   bool queueAx25Link(const uint8_t* frame, size_t length, void (*done)(bool, uint32_t) = nullptr, uint32_t lifetime = 0, uint8_t slot = 0);
   bool cancelAx25LinkTx(bool queuedOnly = false, uint8_t slot = 0);
 

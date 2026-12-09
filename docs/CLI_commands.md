@@ -450,6 +450,17 @@ The first WA8DED `D` waits for accepted host data to be acknowledged
 before it sends DISC. A second `D` while waiting forces the disconnect.
 Unread receive data remain available through `G` after local or remote DISC.
 Read them before starting a new link on the same channel.
+
+The WA8DED monitor starts disabled. `M` reads the current flags and
+`M N` disables the monitor. `M UISC` selects UI frames, numbered I frames,
+supervisory and other control frames, and keeps monitoring while a
+local link is connected. Combine `U`, `I`, `S` and `C` as needed.
+Channel 0 returns monitor records through `G` or `G0`.
+Response code 4 carries a header, code 5 a header with a payload
+pending, and code 6 the byte-counted payload on the next data poll.
+`L` on channel 0 reports the number of pending monitor frames.
+See [Sprint 21](ZINKPACKET_SPRINT_21.md) for the header format and test results.
+
 Link state and the local callsign are volatile.
 See [Sprint 8](ZINKPACKET_SPRINT_8.md) for ownership and [Sprint 9](ZINKPACKET_SPRINT_9.md) for data transfer.
 

@@ -1075,6 +1075,9 @@ static bool process_wa8ded()
 {
 	if (!ax25_uart_wa8ded) return false;
 	wa8ded.poll(k_uptime_get_32());
+	companion_mesh.setAx25Monitor(wa8ded.monitorEnabled() ? +[](const ax25_frame &frame, bool transmitted) {
+		wa8ded.observeFrame(frame, transmitted);
+	} : nullptr);
 	update_ax25_timer();
 	return true;
 }
@@ -1101,6 +1104,7 @@ static bool ax25_uart_cli(const char *line, char *reply)
 		for (int pending = kiss_uart.available(); pending > 0; --pending) kiss_uart.read();
 		ax25_kiss.resetInput();
 		wa8ded.reset();
+		companion_mesh.setAx25Monitor(nullptr);
 		ax25_uart_wa8ded = wa8dedRequested;
 		configure_ax25_link({});
 	}

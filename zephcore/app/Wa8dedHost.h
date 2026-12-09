@@ -12,6 +12,8 @@ public:
 	void reset();
 	void observeLinks();
 	void poll(uint32_t now);
+	bool monitorEnabled() const { return binary && monitorMask; }
+	void observeFrame(const ax25_frame &frame, bool transmitted);
 
 private:
 	struct Status {
@@ -24,6 +26,8 @@ private:
 	void handlePacket(uint32_t now);
 	void queryPoll(char selector, uint32_t now);
 	void queryStatus();
+	void monitorCommand(const char *arg);
+	void pollMonitor();
 	void message(uint8_t code, const char *text = nullptr);
 
 	Stream &stream;
@@ -37,6 +41,17 @@ private:
 	};
 	void observeLink(unsigned slot);
 	ChannelStatus status[AX25_LINK_CONTEXTS];
+
+	static constexpr size_t MonitorDepth = 4;
+	static constexpr size_t MaxMonitorInfo = AX25_MAX_FRAME_SIZE - AX25_MIN_FRAME_SIZE;
+	struct MonitorFrame {
+		ax25_frame frame;
+		uint8_t info[MaxMonitorInfo];
+		bool transmitted;
+	};
+	MonitorFrame monitor[MonitorDepth];
+	uint8_t monitorMask = 0, monitorOldest = 0, monitorCount = 0;
+	bool monitorInfoPending = false;
 
 	// Channel, type, count, 256 payload bytes and a string terminator.
 	uint8_t input[260];

@@ -445,3 +445,161 @@ TEST(wa8ded_independent_channels, "UNIT-WA8DED-009", "Status and connected data 
 	f.cmd(2, "L");
 	f.reply(2, 1, "0 0 0 0 0 4");
 }
+
+TEST(wa8ded_monitor_wire, "UNIT-WA8DED-013", "Channel zero emits WA8DED monitor headers and separate binary data") {
+	Fixture f;
+	f.enter();
+	f.cmd(0, "M");
+	f.reply(0, 1, "N");
+	f.cmd(0, "M UISC");
+	f.reply({0, 0});
+	f.cmd(2, "M");
+	f.reply(2, 1, "IUSC");
+	f.cmd(0, "M IX");
+	f.reply(0, 2, "INVALID PARAMETER");
+
+	ax25_frame frame{};
+	frame.address_count = 4;
+	frame.addresses[0] = local;
+	frame.addresses[1] = peer;
+	frame.addresses[2] = {{'F','I','R','S','T'}, 5, 15, true};
+	frame.addresses[3] = {{'L','A','S','T'}, 4, 0, true};
+	frame.addresses[0].address_flag = true;
+	frame.control = {AX25_I, 2, 5, true};
+	frame.pid[0] = 0xff;
+	frame.pid[1] = 0x42;
+	frame.pid_length = 2;
+	uint8_t payload[] = {0, 0xc0, 0xdb, 0xff};
+	frame.information = payload;
+	frame.information_length = sizeof(payload);
+	f.host.observeFrame(frame, false);
+	payload[0] = 0xff;
+	frame.addresses[0].address_flag = false;
+	frame.addresses[1].address_flag = true;
+	frame.control = {AX25_RR, 0, 5, true};
+	frame.pid_length = frame.information_length = 0;
+	f.host.observeFrame(frame, true);
+
+	f.cmd(0, "L");
+	f.reply(0, 1, "0 2");
+	f.cmd(1, "G");
+	f.reply({1, 0});
+	f.cmd(0, "G1");
+	f.reply({0, 0});
+	f.cmd(0, "G0");
+	f.reply(0, 5, "fm PEER-2 to LOC-1 via FIRST-15 LAST* ctl I25 P pid FF42 rx");
+	f.cmd(0, "G");
+	f.reply({0, 6, 3, 0, 0xc0, 0xdb, 0xff});
+	f.cmd(0, "G");
+	f.reply(0, 4, "fm PEER-2 to LOC-1 via FIRST-15 LAST* ctl RR5 F tx");
+	f.cmd(0, "G");
+	f.reply({0, 0});
+}
+
+TEST(wa8ded_monitor_filter, "UNIT-WA8DED-014", "Monitor class flags, connected override and mode transitions are independent of link delivery") {
+	Fixture f;
+	f.enter();
+	CHECK(f.links.configure(local));
+	f.cmd(0, "M U");
+	f.reply({0, 0});
+	ax25_frame frame{};
+	frame.address_count = 2;
+	frame.addresses[0] = local;
+	frame.addresses[1] = peer;
+	frame.control.type = AX25_SABM;
+	f.host.observeFrame(frame, false);
+	frame.control.type = AX25_I;
+	f.host.observeFrame(frame, false);
+	frame.control.type = AX25_UI;
+	frame.pid[0] = 0xf0;
+	frame.pid_length = 1;
+	f.host.observeFrame(frame, false);
+	f.cmd(0, "G");
+	f.reply(0, 4, "fm PEER-2 to LOC-1 ctl UI pid F0 rx"); // Empty UI has no second response.
+	f.cmd(0, "G");
+	f.reply({0, 0});
+
+	f.incoming(AX25_SABM, true);
+	f.link.txComplete(true, 101);
+	f.host.observeFrame(frame, false);
+	f.cmd(0, "G");
+	f.reply({0, 0});
+	f.cmd(0, "M SC");
+	f.reply({0, 0});
+	f.host.observeFrame(frame, false);
+	frame.control.type = AX25_DISC;
+	frame.pid_length = 0;
+	f.host.observeFrame(frame, true);
+	f.cmd(0, "G");
+	f.reply(0, 4, "fm PEER-2 to LOC-1 ctl DISC tx");
+	f.cmd(0, "G");
+	f.reply({0, 0});
+
+	f.cmd(0, "M IC");
+	f.reply({0, 0});
+	const uint8_t info[] = {'A'};
+	f.incoming(AX25_I, true, info, sizeof(info));
+	frame.control.type = AX25_I;
+	frame.pid_length = 1;
+	frame.information = info;
+	frame.information_length = sizeof(info);
+	f.host.observeFrame(frame, false);
+	f.cmd(0, "G");
+	f.reply(0, 5, "fm PEER-2 to LOC-1 ctl I00 pid F0 rx");
+	f.cmd(1, "G0");
+	f.reply({1, 7, 0, 'A'});
+	f.host.observeFrame(frame, false);
+	f.cmd(0, "MN");
+	f.reply({0, 0});
+	f.cmd(0, "G");
+	f.reply({0, 6, 0, 'A'}); // An already advertised body is still delivered.
+	f.host.observeFrame(frame, false);
+	f.cmd(0, "G");
+	f.reply({0, 0});
+	f.host.reset();
+	f.enter();
+	f.cmd(0, "M");
+	f.reply(0, 1, "N");
+}
+
+TEST(wa8ded_monitor_overflow, "UNIT-WA8DED-015", "Full monitor FIFO preserves advertised data and UART replies wait for capacity") {
+	Fixture f;
+	f.enter();
+	f.cmd(0, "MS");
+	f.reply({0, 0});
+	ax25_frame frame{};
+	frame.address_count = 2;
+	frame.addresses[0] = local;
+	frame.addresses[1] = peer;
+	frame.control.type = AX25_TEST;
+	uint8_t payload[AX25_MAX_FRAME_SIZE - AX25_MIN_FRAME_SIZE]{};
+	frame.information = payload;
+	frame.information_length = sizeof(payload);
+	f.host.observeFrame(frame, false);
+	f.cmd(0, "G");
+	f.reply(0, 5, "fm PEER-2 to LOC-1 ctl TEST rx");
+	for (uint8_t marker = 1; marker <= 8; ++marker) {
+		payload[0] = marker;
+		frame.information_length = 1;
+		f.host.observeFrame(frame, false);
+	}
+	f.cmd(0, "L");
+	f.reply(0, 1, "0 4");
+	f.stream.room = sizeof(payload) + 2;
+	f.cmd(0, "G");
+	f.reply({});
+	f.stream.room = sizeof(payload) + 3;
+	f.host.poll(100);
+	CHECK(f.stream.out.size() == sizeof(payload) + 3);
+	CHECK(f.stream.out[0] == 0 && f.stream.out[1] == 6 && f.stream.out[2] == sizeof(payload) - 1);
+	for (size_t i = 3; i < f.stream.out.size(); ++i) CHECK(f.stream.out[i] == 0);
+	f.stream.out.clear();
+	for (uint8_t marker = 1; marker <= 3; ++marker) {
+		f.cmd(0, "G");
+		f.reply(0, 5, "fm PEER-2 to LOC-1 ctl TEST rx");
+		f.cmd(0, "G");
+		f.reply({0, 6, 0, marker});
+	}
+	f.cmd(0, "G");
+	f.reply({0, 0});
+}

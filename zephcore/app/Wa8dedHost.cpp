@@ -7,7 +7,10 @@
 #include <string.h>
 
 namespace {
-constexpr uint8_t Ok = 0, Text = 1, Error = 2, LinkStatus = 3, ConnectedData = 7;
+constexpr uint8_t Ok = 0, Text = 1, Error = 2, LinkStatus = 3;
+constexpr uint8_t MonitorHeader = 4, MonitorHeaderWithInfo = 5, MonitorData = 6, ConnectedData = 7;
+constexpr char MonitorFlags[] = "IUSC";
+constexpr uint8_t MonitorI = 1, MonitorUI = 2, MonitorControl = 4, MonitorConnected = 8;
 
 void formatAddress(char *out, size_t capacity, const ax25_address &address)
 {
@@ -19,6 +22,49 @@ void formatAddress(char *out, size_t capacity, const ax25_address &address)
 		snprintf(out, capacity, "%.*s", address.callsign_length, address.callsign);
 	}
 }
+
+bool supervisory(ax25_frame_type type)
+{
+	return type == AX25_RR || type == AX25_RNR || type == AX25_REJ || type == AX25_SREJ;
+}
+
+void formatMonitor(char (&text)[144], const ax25_frame &frame, bool transmitted)
+{
+	constexpr const char *types[] = {
+		"I", "RR", "RNR", "REJ", "UI", "SABM", "DISC", "DM", "UA", "TEST", "SREJ", "SABME", "FRMR", "XID",
+	};
+	char source[12], destination[12], hop[12];
+	formatAddress(source, sizeof(source), frame.addresses[1]);
+	formatAddress(destination, sizeof(destination), frame.addresses[0]);
+	size_t used = snprintf(text, sizeof(text), "fm %s to %s", source, destination);
+	unsigned lastRepeated = 0;
+	for (unsigned i = 2; i < frame.address_count; ++i) {
+		if (frame.addresses[i].address_flag) lastRepeated = i;
+	}
+	for (unsigned i = 2; i < frame.address_count; ++i) {
+		formatAddress(hop, sizeof(hop), frame.addresses[i]);
+		used += snprintf(text + used, sizeof(text) - used, "%s%s%s", i == 2 ? " via " : " ",
+				 hop, i == lastRepeated ? "*" : "");
+	}
+	const auto &control = frame.control;
+	used += snprintf(text + used, sizeof(text) - used, " ctl %s", types[control.type]);
+	if (control.type == AX25_I) {
+		const char *format = control.send_sequence > 7 || control.receive_sequence > 7 ? "%u/%u" : "%u%u";
+		used += snprintf(text + used, sizeof(text) - used, format,
+				 unsigned(control.send_sequence), unsigned(control.receive_sequence));
+	} else if (supervisory(control.type)) {
+		used += snprintf(text + used, sizeof(text) - used, "%u", unsigned(control.receive_sequence));
+	}
+	if (control.poll_final) {
+		const bool to = frame.addresses[0].address_flag, from = frame.addresses[1].address_flag;
+		used += snprintf(text + used, sizeof(text) - used, "%s", to == from ? " P/F" : to ? " P" : " F");
+	}
+	if (frame.pid_length) {
+		used += snprintf(text + used, sizeof(text) - used, " pid %02X", unsigned(frame.pid[0]));
+		if (frame.pid_length == 2) used += snprintf(text + used, sizeof(text) - used, "%02X", unsigned(frame.pid[1]));
+	}
+	snprintf(text + used, sizeof(text) - used, "%s", transmitted ? " tx" : " rx");
+}
 }
 
 void Wa8dedHost::reset()
@@ -29,6 +75,26 @@ void Wa8dedHost::reset()
 		status[slot].lastState = links[slot].state();
 	}
 	binary = terminalOverflow = false;
+	monitorMask = monitorOldest = monitorCount = 0;
+	monitorInfoPending = false;
+}
+
+void Wa8dedHost::observeFrame(const ax25_frame &frame, bool transmitted)
+{
+	if (!monitorEnabled() || monitorCount == MonitorDepth) return;
+	const auto type = frame.control.type;
+	const uint8_t category = type == AX25_I ? MonitorI : type == AX25_UI ? MonitorUI : MonitorControl;
+	if (!(monitorMask & category)) return;
+	if (!(monitorMask & MonitorConnected)) {
+		for (unsigned slot = 0; slot < AX25_LINK_CONTEXTS; ++slot) {
+			if (links[slot].state() == Ax25Link::State::Up) return;
+		}
+	}
+	auto &entry = monitor[(monitorOldest + monitorCount++) % MonitorDepth];
+	entry.frame = frame;
+	entry.transmitted = transmitted;
+	if (frame.information_length) memcpy(entry.info, frame.information, frame.information_length);
+	entry.frame.information = entry.info;
 }
 
 void Wa8dedHost::observeLinks()
@@ -70,7 +136,7 @@ void Wa8dedHost::poll(uint32_t now)
 	int budget = stream.available();
 	// There is one UART writer. Reserve room for a complete response before
 	// consuming its request. The ISR can only make additional room.
-	while (budget-- > 0 && stream.availableForWrite() >= int(Ax25Link::MaxInfo + 3)) {
+	while (budget-- > 0 && stream.availableForWrite() >= int(MaxMonitorInfo + 3)) {
 		const int byte = stream.read();
 		if (byte < 0) break;
 		if (binary) hostByte(byte, now);
@@ -118,7 +184,8 @@ void Wa8dedHost::message(uint8_t code, const char *text)
 void Wa8dedHost::queryPoll(char selector, uint32_t now)
 {
 	if (input[0] == 0) {
-		message(Ok);
+		if (selector != '1' && monitorCount) pollMonitor();
+		else message(Ok);
 		return;
 	}
 	auto &link = links[input[0] - 1];
@@ -147,10 +214,62 @@ void Wa8dedHost::queryPoll(char selector, uint32_t now)
 	message(Ok);
 }
 
+void Wa8dedHost::pollMonitor()
+{
+	const auto &entry = monitor[monitorOldest];
+	const size_t length = entry.frame.information_length;
+	if (monitorInfoPending) {
+		const uint8_t header[] = {0, MonitorData, uint8_t(length - 1)};
+		stream.write(header, sizeof(header));
+		stream.write(entry.info, length);
+		monitorInfoPending = false;
+	} else {
+		// Two calls, six VIA entries and control/PID fields fit with room for NUL.
+		char text[144];
+		formatMonitor(text, entry.frame, entry.transmitted);
+		message(length ? MonitorHeaderWithInfo : MonitorHeader, text);
+		if (length) {
+			monitorInfoPending = true;
+			return;
+		}
+	}
+	monitorOldest = (monitorOldest + 1) % MonitorDepth;
+	--monitorCount;
+}
+
+void Wa8dedHost::monitorCommand(const char *arg)
+{
+	if (!*arg) {
+		char flags[sizeof(MonitorFlags)]{};
+		unsigned length = 0;
+		for (unsigned i = 0; MonitorFlags[i]; ++i) {
+			if (monitorMask & (1u << i)) flags[length++] = MonitorFlags[i];
+		}
+		message(Text, length ? flags : "N");
+		return;
+	}
+	uint8_t mask = 0;
+	if (strcmp(arg, "N") != 0) {
+		for (; *arg; ++arg) {
+			const char *flag = strchr(MonitorFlags, *arg);
+			if (!flag) {
+				message(Error, "INVALID PARAMETER");
+				return;
+			}
+			mask |= 1u << (flag - MonitorFlags);
+		}
+	}
+	if (mask != monitorMask) monitorCount = monitorInfoPending;
+	monitorMask = mask;
+	message(Ok);
+}
+
 void Wa8dedHost::queryStatus()
 {
 	if (input[0] == 0) {
-		message(Text, "0 0");
+		char text[8];
+		snprintf(text, sizeof(text), "0 %u", unsigned(monitorCount));
+		message(Text, text);
 		return;
 	}
 	const auto &link = links[input[0] - 1];
@@ -203,6 +322,8 @@ void Wa8dedHost::handlePacket(uint32_t now)
 	if (strcmp(command, "JHOST0") == 0 || strcmp(command, "JHOST 0") == 0) {
 		message(Ok);
 		binary = false;
+		monitorOldest = monitorCount = 0;
+		monitorInfoPending = false;
 		return;
 	}
 	const char *arg = command + 1;
@@ -294,9 +415,7 @@ void Wa8dedHost::handlePacket(uint32_t now)
 		else message(Error, "INVALID PARAMETER");
 		return;
 	case 'M':
-		if (!*arg) message(Text, "N");
-		else if (strcmp(arg, "N") == 0) message(Ok);
-		else break;
+		monitorCommand(arg);
 		return;
 	case 'K':
 		// XPacket sets monitor timestamps during startup.

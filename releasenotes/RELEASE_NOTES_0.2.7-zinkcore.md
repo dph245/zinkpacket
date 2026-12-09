@@ -21,6 +21,9 @@
   A second `D` during the drain forces the disconnect.
   Incoming data remain available through `G` after local or remote DISC
   until the channel starts a new link.
+  `M UISC` enables the WA8DED monitor. Channel 0 shows AX.25 receive and
+  transmit frames, including VIA paths, sequence numbers and payloads.
+  [Sprint 21](../docs/ZINKPACKET_SPRINT_21.md)
 
 - AX.25 waits for on-air UA completion before reporting an incoming
   connection. The reply deadline only cancels queued UA frames. Stations
