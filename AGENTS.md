@@ -35,6 +35,18 @@ touch before writing code. Decisions are in `docs/adr/`.
   ADR 0005 explains the Zephyr revision pin, and ADR 0008 defines the storage and settings backend.
   Consult ADRs 0001, 0002 and 0011 for the ESP32 boot, USB and OTA paths.
 
+## Produktvarianten und Buildprofile
+
+ZInkPacket verwendet eine gemeinsame, modular aufgebaute Codebasis.
+
+Neue Kombinationen aus Hardware, Betriebsrolle, Protokollen und Schnittstellen werden ausschließlich bedarfsgerecht eingeführt.
+
+Bei einer konkreten Anfrage werden technische Machbarkeit, Ressourcenbedarf, praktischer Nutzen und Wartungsaufwand geprüft.
+
+Keine vorsorgliche Implementierung sämtlicher theoretisch möglicher Kombinationen.
+
+Bestehende Produktvarianten und deren Funktionen bleiben erhalten. Nicht benötigte Komponenten sollen möglichst zur Compilezeit ausgeschlossen werden.
+
 ## Working with the maintainer
 
 - Begin hardware, protocol and power investigations with source and evidence at named revisions.
