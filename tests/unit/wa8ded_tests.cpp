@@ -256,6 +256,57 @@ TEST(wa8ded_data, "UNIT-WA8DED-003", "Binary data remain opaque and one write re
 	f.reply(1, 2, "TNC BUSY - LINE IGNORED");
 }
 
+TEST(wa8ded_rx_after_disc, "UNIT-WA8DED-012", "Acknowledged receive data survive ordered, forced and remote disconnect") {
+	enum class Release { Ordered, Forced, Remote };
+	for (const auto release : {Release::Ordered, Release::Forced, Release::Remote}) {
+		Fixture f;
+		f.enter();
+		CHECK(f.links.configure(local));
+		f.incoming(AX25_SABM, true);
+		f.link.txComplete(true, 101);
+		f.cmd(1, "G1");
+		f.reply(1, 3, "(1) CONNECTED to PEER-2");
+		f.feed({1, 0, 0, 'A'});
+		f.reply({1, 0});
+		f.link.txComplete(true, 102);
+		if (release != Release::Remote) {
+			f.cmd(1, "D");
+			f.reply({1, 0});
+			CHECK(f.link.state() == Ax25Link::State::Up && f.link.dataPending());
+		}
+
+		const uint8_t reverse[] = {'R', 0x00, 0xff};
+		f.incoming(AX25_I, true, reverse, sizeof(reverse));
+		CHECK(radio[14] == 0x31 && f.link.rxSequence() == 1); // RR/F, N(R)=1
+		f.incoming(AX25_I, true, reverse, sizeof(reverse), 1);
+		CHECK(radio[14] == 0x35 && f.link.localIsBusy()); // RNR/F, N(R)=1
+		if (release == Release::Remote) {
+			f.incoming(AX25_DISC, true);
+			CHECK(f.link.state() == Ax25Link::State::Releasing && radio[14] == 0x73);
+		} else {
+			if (release == Release::Ordered) f.incoming(AX25_RR, false, nullptr, 0, 0, peer, 1, false);
+			else {
+				f.cmd(1, "D");
+				f.reply({1, 0});
+			}
+			CHECK(f.link.state() == Ax25Link::State::Disconnecting && radio[14] == 0x53);
+		}
+		CHECK(f.link.hasRxData());
+		f.link.txComplete(true, 103);
+		if (release == Release::Remote) f.host.observeLinks();
+		else f.incoming(AX25_UA, false);
+		CHECK(f.link.state() == Ax25Link::State::Down && !f.link.dataPending());
+		const auto lastFrame = radio;
+		f.cmd(1, "G");
+		f.reply(1, 3, "(1) DISCONNECTED fm PEER-2");
+		f.cmd(1, "G0");
+		f.reply({1, 7, 2, 'R', 0x00, 0xff});
+		f.cmd(1, "G");
+		f.reply({1, 0});
+		CHECK(radio == lastFrame);
+	}
+}
+
 TEST(wa8ded_counts, "UNIT-WA8DED-004", "The full WA8DED count is consumed before rejecting overlength data") {
 	Fixture f;
 	f.enter();

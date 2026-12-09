@@ -405,7 +405,7 @@ A Companion with the AX.25 link capability also has these local commands.
 | `get ax25.digi.links` | Shows active segmented pairs, capacity and occupied data buffers across all pairs. |
 | `get ax25.digi.link [1-4]` | Shows endpoint callsigns, both states, downstream command attempts and occupied buffers for one pair. Omitting the slot selects 1. |
 | `get ax25.digi.idle` | Shows the idle timeout in seconds or `off`. The boot default is 600 seconds. |
-| `set ax25.digi.idle SECONDS\|off` | Sets the runtime timeout for established intelligent pairs. Pair establishment, a newly accepted or acknowledged I frame and the end of peer busy with buffered data reset its age. With buffered data, expiry waits at least 30 seconds from progress. |
+| `set ax25.digi.idle SECONDS\|off` | Sets the runtime timeout for established intelligent pairs. Pair establishment, a newly accepted or acknowledged I frame and the end of peer busy with buffered data reset its age. The idle timeout closes a pair only after buffered data, pending transmissions and recovery polls have cleared. |
 
 Intelligent mode handles up to four segmented modulo-8 link pairs.
 Each direction forwards I frames in sequence and signals receive busy
@@ -440,7 +440,7 @@ a UART text console.
 | `ax25 connect [channel] CALL[-SSID] [VIA DIGI ...]` | Queues SABM in a free slot. Supply the VIA callsigns in outbound order for a routed link. |
 | `ax25 disconnect [channel]` | Queues DISC for that slot’s connected peer. |
 | `ax25 sendhex [channel] HEX` | Queues 1–60 data bytes as pairs of hexadecimal digits. One I frame may be outstanding per slot. |
-| `ax25 read [channel]` | Consumes up to 60 received bytes as `more=0 data=HEX` or `more=1 data=HEX`. Repeat while `more=1`. Returns `empty` when no frame is waiting. |
+| `ax25 read [channel]` | Consumes up to 60 received bytes as `more=0 data=HEX` or `more=1 data=HEX`. Repeat while `more=1`. Unread data remain available after release until the next setup on the channel or local address configuration. Returns `empty` when no frame is waiting. |
 | `get ax25.data [channel]` | Shows modulo-8 V(S), V(A) and V(R), pending data, peer busy state and data counters. |
 
 The optional channel is 1–4 and defaults to 1. In WA8DED, `Y` reports
@@ -448,6 +448,8 @@ the four supported channels. `O 1` through `O 7` request a MAXFRAME ceiling.
 `O` reports the effective window of one outstanding I frame per link.
 The first WA8DED `D` waits for accepted host data to be acknowledged
 before it sends DISC. A second `D` while waiting forces the disconnect.
+Unread receive data remain available through `G` after local or remote DISC.
+Read them before starting a new link on the same channel.
 Link state and the local callsign are volatile.
 See [Sprint 8](ZINKPACKET_SPRINT_8.md) for ownership and [Sprint 9](ZINKPACKET_SPRINT_9.md) for data transfer.
 

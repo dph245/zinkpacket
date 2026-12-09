@@ -113,6 +113,7 @@ bool Ax25Link::connect(const Route &outgoing)
 {
 	if (!enabled() || current != State::Down || sameAddress(outgoing.destination, local) ||
 	    !emit(outgoing, AX25_SABM, true, true)) return false;
+	rxAvailable = false;
 	route = outgoing;
 	current = State::Connecting;
 	lastResult = Result::None;
@@ -169,8 +170,8 @@ void Ax25Link::finish(State state, Result result)
 	t1Running = false;
 	replyPending = replyFinal = false;
 	vs = va = vr = 0;
-	txPidLength = rxLength = rxOffset = recoveryCount = 0;
-	rxAvailable = false;
+	txPidLength = recoveryCount = 0;
+	if (receiveMode != ReceiveMode::Endpoint) rxAvailable = false;
 	pollOutstanding = peerBusy = localBusy = rejectSent = receivedInSequence = false;
 	current = state;
 	lastResult = result;
@@ -460,6 +461,7 @@ void Ax25Link::receive(const ax25_frame &frame, uint32_t now)
 
 void Ax25Link::beginAnswer(State state, const ax25_frame &frame, uint32_t now, Result result)
 {
+	if (state == State::Accepting) rxAvailable = false;
 	finish(state, result);
 	route = returnRoute(frame);
 	sentAttempts = 0;

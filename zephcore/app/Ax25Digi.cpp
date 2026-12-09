@@ -219,7 +219,8 @@ void Ax25Digi::txComplete(uint8_t segment, bool sent, uint32_t now)
 uint32_t Ax25Digi::idleRemaining(uint32_t now, uint32_t idleTimeout) const
 {
 	if (!idleArmed || !idleTimeout) return Ax25Link::NoWake;
-	if (buffered() && idleTimeout < Ax25Link::SetupRetryWindowMs) idleTimeout = Ax25Link::SetupRetryWindowMs;
+	if (buffered() || upstream.waitingForTx() || downstream.waitingForTx() ||
+	    upstream.pollOutstanding || downstream.pollOutstanding) return Ax25Link::NoWake;
 	const auto elapsed = now - lastProgress;
 	return elapsed < idleTimeout ? idleTimeout - elapsed : 0;
 }
@@ -228,12 +229,13 @@ void Ax25Digi::expire(uint32_t now, uint32_t idleTimeout, ClearReplies clearRepl
 {
 	upstream.expire(now);
 	downstream.expire(now);
+	advance(now);
 	if (idleRemaining(now, idleTimeout) == 0) {
 		if (clearReplies) clearReplies(upstream.slot);
 		close(upstream, upstreamRelease, now);
 		close(downstream, downstreamRelease, now);
+		advance(now);
 	}
-	advance(now);
 }
 
 uint32_t Ax25Digi::nextWake(uint32_t now, uint32_t idleTimeout) const

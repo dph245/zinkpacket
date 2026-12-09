@@ -19,12 +19,13 @@
   window remains one outstanding I frame per link.
   The first WA8DED `D` drains accepted host data before disconnecting.
   A second `D` during the drain forces the disconnect.
+  Incoming data remain available through `G` after local or remote DISC
+  until the channel starts a new link.
 
 - AX.25 waits for on-air UA completion before reporting an incoming
   connection. The reply deadline only cancels queued UA frames. Stations
-  recover from late setup UA frames with DM. WA8DED keeps received data
-  within its link session and reports status 13 if local receive
-  backpressure and an open REJ coincide.
+  recover from late setup UA frames with DM. WA8DED reports status 13
+  if local receive backpressure and an open REJ coincide.
 
 ## Radio
 
@@ -40,6 +41,8 @@
   Setup replies can wait through shared radio pauses within the AX.25
   retry window. Quiet pairs release both links after a configurable
   idle timeout. [Review-Fix B](../docs/ZINKPACKET_REVIEW_FIX_B.md)
+  Idle expiry waits for pending transmissions and AX.25 data recovery.
+  [Review-Fix C](../docs/ZINKPACKET_REVIEW_FIX_C.md)
 
 - `set radio.txband` configures one regional TX band and airtime limit per
   radio for MeshCore and AX.25. AX.25 is available on radio presets supported

@@ -331,15 +331,18 @@ one-shot event wakes the mesh thread at the earliest link deadline.
 For incoming SABM or DISC, UA is tracked to radio completion. The response
 window limits queued responses. A UA already accepted by the radio keeps its
 completion callback. A late UA after a setup timeout is answered with DM
-with Final clear to recover a peer that already opened the link. Session
-changes clear the receive mailbox. WA8DED reports status 13 when local
-receive backpressure overlaps an open REJ.
+with Final clear to recover a peer that already opened the link. The
+endpoint receive mailbox survives release. A new setup on the slot or
+a local address configuration clears it. WA8DED reports status 13 when
+local receive backpressure overlaps an open REJ.
 
 A setup UA can use the full T1/N2 retry window. It stays in the shared
 queue with a deadline measured from the first SABM. A matching retry
 keeps that deadline. Established relay pairs use a monotonic idle
-deadline based on progress in either direction. Idle expiry releases
-both segments via the normal DISC path.
+deadline based on progress in either direction. Idle expiry waits for
+buffered data, pending transmissions and outstanding recovery polls.
+Once the pair is quiet and the deadline has elapsed, the normal DISC
+path releases both segments.
 
 The [WA8DED adapter](ZINKPACKET_SPRINT_10.md) can take over the Heltec
 BLE profile's AX.25 UART at an idle boundary. The adapter parses host
@@ -348,7 +351,8 @@ WA8DED `O` accepts the host's MAXFRAME ceiling and reports the supported
 window of one outstanding I frame per link.
 The first WA8DED `D` stops new host data and waits for acknowledgement
 of accepted data before sending DISC. A second `D` during the drain
-forces DISC.
+forces DISC. `G` can still retrieve unread data after either local
+release or remote DISC.
 The UART stays in transparent KISS mode by default.
 
 The Dispatcher runs a tight loop:
