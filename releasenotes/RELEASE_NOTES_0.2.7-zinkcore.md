@@ -6,17 +6,16 @@
   `all` for direct and channel messages. The setting controls the buzzer
   and LED message reminder while the app is disconnected. It also works
   on the displayless SenseCAP T1000-E.
-- ZInkPacket Heltec KISS profiles can establish and release up to four
+- ZInkPacket Heltec KISS profiles can establish and release up to eight
   simultaneous modulo-8 AX.25 links from the local Companion CLI. Transparent KISS is
   the default at boot. [Commands and test results](../docs/ZINKPACKET_SPRINT_8.md)
 - The ZInkPacket AX.25 link can send and receive binary data from the
-  local CLI with one outstanding I frame and RR/RNR/REJ flow control.
+  local CLI with RR/RNR/REJ flow control.
   [Commands and hardware results](../docs/ZINKPACKET_SPRINT_9.md)
 - The ZInkPacket Heltec BLE profile can switch the USB-UART between
-  transparent KISS and four-channel WA8DED. The Companion is available
+  transparent KISS and eight-channel WA8DED. The Companion is available
   over BLE. [WA8DED commands and XPacket setup](../docs/ZINKPACKET_SPRINT_10.md)
-  WA8DED accepts XPacket's post-connect MAXFRAME request. The effective
-  window remains one outstanding I frame per link.
+  WA8DED applies XPacket's post-connect MAXFRAME request to the selected link.
   The first WA8DED `D` drains accepted host data before disconnecting.
   A second `D` during the drain forces the disconnect.
   Incoming data remain available through `G` after local or remote DISC
@@ -36,7 +35,7 @@
 ## Radio
 
 - ZInkPacket Companion AX.25 profiles can select intelligent digipeating
-  with `set ax25.digi.mode intelligent`. Up to four segmented link
+  with `set ax25.digi.mode intelligent`. Up to eight segmented link
   pairs can carry I frames in both directions. Each pair has its own
   flow control and disconnects independently. Additional connects are
   refused at capacity. Transparent digipeating is the boot default.
@@ -56,10 +55,10 @@
   and `ax25.digi.maxframe` configures intelligent relay segments.
   The boot default is 1. [Sprint 24](../docs/ZINKPACKET_SPRINT_24.md)
 
-- AX.25 uses a separate 24-entry transmit pool with a guaranteed entry
-  for every endpoint or intelligent relay segment. The Heltec V3 BLE
-  and WLAN profiles each save 10,000 B of static DRAM.
-  [Sprint 26](../docs/ZINKPACKET_SPRINT_26.md)
+- AX.25 shares a dedicated pool of 48 TX entries across endpoint and
+  relay segments. Each segment has one guaranteed entry. The remaining
+  entries are shared under each link's MAXFRAME limit.
+  [Sprint 27](../docs/ZINKPACKET_SPRINT_27.md)
 
 - `set radio.txband` configures one regional TX band and airtime limit per
   radio for MeshCore and AX.25. AX.25 is available on radio presets supported

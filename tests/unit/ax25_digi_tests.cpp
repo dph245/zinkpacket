@@ -432,10 +432,11 @@ TEST(ax25_digi_tx_pool_pressure, "UNIT-AX25-SEGMENT-020", "An intelligent relay 
 	DigiBankFixture f;
 	const auto enqueue = +[](uint8_t, const ax25_frame &, bool, uint32_t) { return true; };
 	const auto cancel = +[](uint8_t, bool) { return true; };
-	Ax25Link one(f.txPool, enqueue, cancel), two(f.txPool, enqueue, cancel);
+	Ax25Link one(f.txPool, enqueue, cancel), two(f.txPool, enqueue, cancel),
+		three(f.txPool, enqueue, cancel), four(f.txPool, enqueue, cancel);
 	auto setup = incoming(AX25_SABM, true, true);
 	setup.address_count = 2;
-	for (auto *local : {&one, &two}) {
+	for (auto *local : {&one, &two, &three, &four}) {
 		CHECK(local->configure(target));
 		local->receive(setup, 0);
 		local->txComplete(true, 1);
@@ -451,7 +452,7 @@ TEST(ax25_digi_tx_pool_pressure, "UNIT-AX25-SEGMENT-020", "An intelligent relay 
 	CHECK(f.bank.receive(held, relay, false, 8));
 	const auto &pair = f.bank[0];
 	CHECK(pair.up().hasRxData() && pair.down().txOutstanding() == 1);
-	CHECK(f.txPool.used() == 15 && f.txPool.sharedUsed() == 12);
+	CHECK(f.txPool.used() == 29 && f.txPool.sharedUsed() == 24);
 	f.bank.expire(8 + Ax25Link::T2Ms);
 	CHECK(f.sent.back().frame.control.type == AX25_RNR);
 	CHECK(pair.up().hasRxData());
@@ -460,13 +461,13 @@ TEST(ax25_digi_tx_pool_pressure, "UNIT-AX25-SEGMENT-020", "An intelligent relay 
 	ack.address_count = 2;
 	ack.control.receive_sequence = 1;
 	one.receive(ack, 1011);
-	CHECK(f.txPool.sharedUsed() == 11);
+	CHECK(f.txPool.sharedUsed() == 23);
 	f.bank.expire(8 + 2 * Ax25Link::T2Ms);
 	CHECK(!pair.up().hasRxData() && pair.down().txBuffered() == 2);
-	CHECK(f.txPool.sharedUsed() == 12 && f.sent.back().frame.control.type == AX25_RR);
+	CHECK(f.txPool.sharedUsed() == 24 && f.sent.back().frame.control.type == AX25_RR);
 }
 
-TEST(ax25_digi_bank_capacity, "UNIT-AX25-SEGMENT-008", "Four route pairs isolate SABM repeats and refuse a fifth on the reverse path") {
+TEST(ax25_digi_bank_capacity, "UNIT-AX25-SEGMENT-008", "Eight route pairs isolate SABM repeats and refuse a ninth on the reverse path") {
 	DigiBankFixture f;
 	f.receive(AX25_SABM, 2, true, true, 1);
 	f.receive(AX25_SABM, 2, true, true, 2);
@@ -477,22 +478,22 @@ TEST(ax25_digi_bank_capacity, "UNIT-AX25-SEGMENT-008", "Four route pairs isolate
 	f.receive(AX25_UA, 2, false, false, 5);
 	for (uint8_t slot = 1; slot < AX25_DIGI_CONTEXTS; ++slot) f.connect(slot, 2 + slot, 10 + 4 * slot);
 	CHECK(f.bank.active() == AX25_DIGI_CONTEXTS);
-	f.receive(AX25_SABM, 3, true, true, 32);
+	f.receive(AX25_SABM, 3, true, true, 42);
 	CHECK(f.sent.back().segment == 2 && f.sent.back().frame.control.type == AX25_UA);
-	f.bank.txComplete(2, true, 33);
+	f.bank.txComplete(2, true, 43);
 	CHECK(f.bank[1].down().state() == State::Up && f.cleared.size() == AX25_DIGI_CONTEXTS);
 
-	auto fifth = incoming(AX25_SABM, true, true, false);
-	fifth.addresses[0].ssid = 6;
-	CHECK(f.bank.receive(fifth, relay, false, 34));
+	auto ninth = incoming(AX25_SABM, true, true, false);
+	ninth.addresses[0].ssid = 10;
+	CHECK(f.bank.receive(ninth, relay, false, 44));
 	const auto &dm = f.sent.back();
 	CHECK(dm.segment == AX25_DIGI_SEGMENTS && dm.frame.control.type == AX25_DM && !dm.frame.control.poll_final);
-	CHECK(dm.frame.addresses[0].ssid == 1 && dm.frame.addresses[1].ssid == 6);
+	CHECK(dm.frame.addresses[0].ssid == 1 && dm.frame.addresses[1].ssid == 10);
 	CHECK(!dm.frame.addresses[0].address_flag && dm.frame.addresses[1].address_flag);
 	CHECK(dm.frame.addresses[2].ssid == after.ssid && dm.frame.addresses[2].address_flag);
 	CHECK(dm.frame.addresses[3].ssid == relay.ssid && dm.frame.addresses[3].address_flag);
 	CHECK(dm.frame.addresses[4].ssid == before.ssid && !dm.frame.addresses[4].address_flag);
-	CHECK(!f.bank.receive(incoming(AX25_UI, true, true), relay, false, 35));
+	CHECK(!f.bank.receive(incoming(AX25_UI, true, true), relay, false, 45));
 	for (unsigned slot = 0; slot < AX25_DIGI_CONTEXTS; ++slot) {
 		CHECK(f.bank[slot].up().state() == State::Up && f.bank[slot].down().state() == State::Up);
 	}

@@ -403,15 +403,15 @@ A Companion with the AX.25 link capability also has these local commands.
 | `get ax25.digi.mode` | Shows `transparent` or `intelligent`. |
 | `set ax25.digi.mode transparent\|intelligent` | Selects the runtime mode. At boot it is `transparent`. Set the relay callsign with `set ax25.digi CALL[-SSID]`. |
 | `get ax25.digi.links` | Shows active segmented pairs, capacity and occupied data buffers across all pairs. |
-| `get ax25.digi.link [1-4]` | Shows endpoint callsigns, both states, downstream command attempts and occupied buffers for one pair. Omitting the slot selects 1. |
+| `get ax25.digi.link [1-8]` | Shows endpoint callsigns, both states, downstream command attempts and occupied buffers for one pair. Omitting the slot selects 1. |
 | `get ax25.digi.idle` | Shows the T3 interval in seconds or `off`. The boot default is 600 seconds. |
 | `set ax25.digi.idle SECONDS\|off` | Sets the runtime T3 interval for each established relay segment. A quiet segment sends an RR/P or RNR/P and checks for Final using T1/N2. A terminal failure closes both segments. `off` disables the idle enquiries. |
 | `get ax25.digi.maxframe` | Shows the configured MAXFRAME for intelligent relay segments. The boot default is 1. |
 | `set ax25.digi.maxframe 1-7` | Sets the runtime window for each intelligent relay segment while all pairs are down. Each segment tracks and recovers its own outstanding frames. |
 
-Intelligent mode handles up to four segmented modulo-8 link pairs.
+Intelligent mode handles up to eight segmented modulo-8 link pairs.
 Each direction forwards I frames in sequence and signals receive busy
-if its mailbox fills. A fifth explicit VIA connection is refused. The
+if its mailbox fills. A ninth explicit VIA connection is refused. The
 relay returns DM when its shared refusal slot is available.
 The mode and relay callsign can be changed once all pairs are down.
 UI frames still use transparent forwarding.
@@ -422,8 +422,8 @@ existing AX.25 TX size limit applies.
 
 The local link status can show `accepting` or `releasing` while a UA
 response to an incoming SABM or DISC is pending. In WA8DED host mode,
-use `C CALL[-SSID] [VIA DIGI ...]` on channels 1–4. The CLI and WA8DED
-use the same four slots. Incoming connections use the first free slot.
+use `C CALL[-SSID] [VIA DIGI ...]` on channels 1–8. The CLI and WA8DED
+use the same eight slots. Incoming connections use the first free slot.
 All slots share one local callsign and require distinct active peers.
 The endpoint uses the reverse VIA path for inbound connections. Each
 hop consumes seven bytes of the frame limit.
@@ -444,10 +444,10 @@ a UART text console.
 | `ax25 sendhex [channel] HEX` | Queues 1–60 data bytes as pairs of hexadecimal digits, up to the slot's transmit window. The boot default is one frame. |
 | `ax25 read [channel]` | Consumes up to 60 received bytes as `more=0 data=HEX` or `more=1 data=HEX`. Repeat while `more=1`. Unread data remain available after release until the next setup on the channel or local address configuration. Returns `empty` when no frame is waiting. |
 | `get ax25.data [channel]` | Shows modulo-8 V(S), V(A) and V(R), pending data, peer busy state and data counters. |
-| `get ax25.txpool` | Shows total use and capacity of the dedicated AX.25 TX pool, followed by use and capacity of the quota shared beyond each segment's guaranteed entry. |
+| `get ax25.txpool` | Shows total use of the 48-entry AX.25 TX pool and use of the 24 entries shared beyond each segment's guaranteed entry. |
 
-The optional channel is 1–4 and defaults to 1. In WA8DED, `Y` reports
-the four supported channels. `L` reports accepted unsent and transmitted
+The optional channel is 1–8 and defaults to 1. In WA8DED, `Y` reports
+the eight supported channels. `L` reports accepted unsent and transmitted
 unacknowledged I-frame counts for the selected link.
 When the transmit window or its available pool quota is full, a WA8DED
 data write reports `TNC BUSY - LINE IGNORED`. The host can retry that write.
@@ -468,7 +468,7 @@ See [Sprint 21](ZINKPACKET_SPRINT_21.md) for the header format and test results.
 
 | WA8DED host command | Effect |
 |---|---|
-| `O [1–7]` | Reads or sets the transmit window. Both `O2` and `O 2` are accepted. Channel 0 holds the default, initially 1. Channels 1–4 can override it independently until release. Lowering a window preserves already accepted frames. |
+| `O [1–7]` | Reads or sets the transmit window. Both `O2` and `O 2` are accepted. Channel 0 holds the default, initially 1. Channels 1–8 can override it independently until release. Lowering a window preserves already accepted frames. |
 | `U` | Read the stored connect text. |
 | `U 0` | Disable delivery and keep the text in RAM. |
 | `U 1 [text]`, `U 2 [text]` | Enable the text for new incoming links after UA completion. An optional text replaces the stored text, up to 120 bytes. The historical terminal-only `//Q` action is outside this host adapter. |
@@ -476,7 +476,7 @@ See [Sprint 21](ZINKPACKET_SPRINT_21.md) for the header format and test results.
 | `@B` | Read shared free packet-pool storage as a decimal count of legacy 32-byte blocks. |
 | `@T3 [0–65535]` | Read or set the runtime T3 interval for local endpoint links in 10 ms units. The boot default is `18000` (180 seconds). `0` disables idle enquiries. Each link has its own T3 timestamp. |
 
-Set the XPacket TNC channel count to at most four. XPacket probes
+Set the XPacket TNC channel count to at most eight. XPacket probes
 successively higher channels with `I` and stops at `INVALID CHANNEL`.
 See [Sprint 22](ZINKPACKET_SPRINT_22.md) for protocol sources and radio tests.
 

@@ -116,3 +116,11 @@ down. Each segment acknowledges, buffers and retransmits independently.
 The receive mailbox stays bounded to one frame per segment and advertises
 RNR while that frame is waiting for space in the egress window.
 [ADR 0018](0018-ax25-data-window.md)
+
+## Sprint 27 amendment
+
+The intelligent bank supports eight relay pairs in addition to the
+eight local links. Each relay segment has a dedicated Dispatcher
+slot for a tracked transmission and one for supervisory replies.
+The refusal slot handles a ninth pair. Radio packet-pool size,
+relay admission reserve and airtime scheduling are unchanged.

@@ -195,8 +195,8 @@ TEST(wa8ded_maxframe, "UNIT-WA8DED-010", "XPacket can request MAXFRAME after con
 	f.reply(1, 2, "INVALID PARAMETER");
 	f.cmd(1, "O22");
 	f.reply(1, 2, "INVALID PARAMETER");
-	f.cmd(5, "O2");
-	f.reply(5, 2, "INVALID CHANNEL");
+	f.cmd(9, "O2");
+	f.reply(9, 2, "INVALID CHANNEL");
 
 	f.feed({2, 0, 0, 'A'});
 	f.reply({2, 0});
@@ -454,7 +454,11 @@ TEST(wa8ded_independent_channels, "UNIT-WA8DED-009", "Status and connected data 
 	f.enter();
 	CHECK(f.links.configure(local));
 	f.cmd(0, "Y");
-	f.reply(0, 1, "4");
+	f.reply(0, 1, "8");
+	f.cmd(0, "Y8");
+	f.reply({0, 0});
+	f.cmd(0, "Y9");
+	f.reply(0, 2, "INVALID PARAMETER");
 	f.cmd(1, "C PEER-2");
 	f.reply({1, 0});
 	f.cmd(2, "C NEXT-3");
@@ -662,14 +666,14 @@ TEST(wa8ded_extended_poll, "UNIT-WA8DED-016", "Extended poll lists monitor, stat
 	f.reply(255, 2, "INVALID CHANNEL");
 	f.feed({255, 255, 1, 0, 'G'});
 	f.reply(255, 2, "INVALID CHANNEL");
-	f.cmd(5, "I PROBE");
-	f.reply(5, 2, "INVALID CHANNEL");
+	f.cmd(9, "I PROBE");
+	f.reply(9, 2, "INVALID CHANNEL");
 	f.cmd(0, "I");
 	f.reply(0, 1, "LOC-1");
 
-	f.cmd(2, "C PEER-2");
-	f.reply({2, 0});
-	f.links[1].txComplete(true, 101);
+	f.cmd(8, "C PEER-2");
+	f.reply({8, 0});
+	f.links[7].txComplete(true, 101);
 	f.incoming(AX25_UA, false);
 	const uint8_t payload[] = {'A'};
 	f.incoming(AX25_I, true, payload, sizeof(payload));
@@ -684,15 +688,15 @@ TEST(wa8ded_extended_poll, "UNIT-WA8DED-016", "Extended poll lists monitor, stat
 	ui.information_length = sizeof(payload);
 	f.host.observeFrame(ui, false);
 	f.cmd(255, "G");
-	f.reply({255, 1, 1, 3, 0});
-	f.cmd(2, "G1");
-	f.reply(2, 3, "(2) CONNECTED to PEER-2");
+	f.reply({255, 1, 1, 9, 0});
+	f.cmd(8, "G1");
+	f.reply(8, 3, "(8) CONNECTED to PEER-2");
 	f.cmd(0, "G");
 	f.reply(0, 5, "fm PEER-2 to LOC-1 ctl UI rx");
 	f.cmd(255, "G");
-	f.reply({255, 1, 1, 3, 0});
-	f.cmd(2, "G0");
-	f.reply({2, 7, 0, 'A'});
+	f.reply({255, 1, 1, 9, 0});
+	f.cmd(8, "G0");
+	f.reply({8, 7, 0, 'A'});
 	f.cmd(255, "G");
 	f.reply({255, 1, 1, 0});
 	f.cmd(0, "G");

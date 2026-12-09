@@ -264,7 +264,7 @@ class Dispatcher {
 #if defined(CONFIG_ZEPHCORE_AX25_LINK)
   static constexpr unsigned ax25_tx_contexts = AX25_TX_CONTEXTS;
 #else
-  static constexpr unsigned ax25_tx_contexts = AX25_LINK_CONTEXTS;
+  static constexpr unsigned ax25_tx_contexts = 4;  // ZEPHCORE: keep compatibility slots in other roles
 #endif
   Ax25LinkTx ax25_link_tx[ax25_tx_contexts]{};
   bool (*ax25_digi_rx)(const ax25_frame&, bool) = nullptr;  // ZEPHCORE: optional segment owner
