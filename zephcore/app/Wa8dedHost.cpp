@@ -73,10 +73,13 @@ void Wa8dedHost::reset()
 	for (unsigned slot = 0; slot < AX25_LINK_CONTEXTS; ++slot) {
 		status[slot].oldest = status[slot].count = 0;
 		status[slot].lastState = links[slot].state();
+		status[slot].newIncoming = false;
 	}
 	binary = terminalOverflow = false;
 	monitorMask = monitorOldest = monitorCount = 0;
 	monitorInfoPending = false;
+	connectTextMode = 0;
+	connectText[0] = 0;
 }
 
 void Wa8dedHost::observeFrame(const ax25_frame &frame, bool transmitted)
@@ -110,6 +113,8 @@ void Wa8dedHost::observeLink(unsigned slot)
 	using Result = Ax25Link::Result;
 	const auto state = link.state();
 	if (state == events.lastState) return;
+	if (state == State::Accepting) events.newIncoming = events.lastState == State::Down;
+	else if (state != State::Up) events.newIncoming = false;
 	events.lastState = state;
 	const char *text = nullptr;
 	if (state == State::Up) text = "CONNECTED to";
@@ -128,6 +133,19 @@ void Wa8dedHost::observeLink(unsigned slot)
 		--events.count;
 	}
 	events.events[(events.oldest + events.count++) % Depth] = {text, link.peerAddress()};
+}
+
+void Wa8dedHost::sendConnectTexts()
+{
+	for (unsigned slot = 0; slot < AX25_LINK_CONTEXTS; ++slot) {
+		auto &events = status[slot];
+		auto &link = links[slot];
+		if (!events.newIncoming || link.state() != Ax25Link::State::Up) continue;
+		events.newIncoming = false;
+		if (connectTextMode && connectText[0]) {
+			link.sendData(reinterpret_cast<const uint8_t *>(connectText), strlen(connectText));
+		}
+	}
 }
 
 void Wa8dedHost::poll(uint32_t now)
@@ -296,9 +314,48 @@ void Wa8dedHost::queryStatus()
 	message(Text, text);
 }
 
+void Wa8dedHost::pollPendingChannels()
+{
+	char channels[AX25_LINK_CONTEXTS + 2];
+	size_t count = 0;
+	if (monitorCount) channels[count++] = 1;
+	for (unsigned slot = 0; slot < AX25_LINK_CONTEXTS; ++slot) {
+		if (status[slot].count || links[slot].hasRxData()) channels[count++] = char(slot + 2);
+	}
+	channels[count] = 0;
+	if (count) message(Text, channels);
+	else message(Ok);
+}
+
+void Wa8dedHost::connectTextCommand(const char *arg)
+{
+	if (!*arg) {
+		message(Text, connectText);
+		return;
+	}
+	const char mode = *arg++;
+	if (mode < '0' || mode > '2' || (*arg && *arg != ' ')) {
+		message(Error, "INVALID PARAMETER");
+		return;
+	}
+	while (*arg == ' ') ++arg;
+	const size_t length = strlen(arg);
+	if ((mode == '0' && length) || length > MaxConnectText) {
+		message(Error, "INVALID PARAMETER");
+		return;
+	}
+	if (length) memcpy(connectText, arg, length + 1);
+	connectTextMode = mode - '0';
+	message(Ok);
+}
+
 void Wa8dedHost::handlePacket(uint32_t now)
 {
 	const uint8_t channel = input[0];
+	if (channel == 255 && input[1] == 1 && input[2] == 0 && input[3] == 'G') {
+		pollPendingChannels();
+		return;
+	}
 	if (channel > AX25_LINK_CONTEXTS) {
 		message(Error, "INVALID CHANNEL");
 		return;
@@ -386,21 +443,15 @@ void Wa8dedHost::handlePacket(uint32_t now)
 		break;
 	case '@':
 		if (strcmp(arg, "B") == 0) {
-			bool room = link.state() != State::Up || link.canSendData();
-			if (channel == 0) {
-				bool active = false;
-				room = false;
-				for (unsigned slot = 0; slot < AX25_LINK_CONTEXTS; ++slot) {
-					const auto &candidate = links[slot];
-					active |= candidate.state() == State::Up;
-					room |= candidate.canSendData();
-				}
-				room |= !active;
-			}
-			message(Text, room ? "255" : "0");
+			char text[12];
+			snprintf(text, sizeof(text), "%u", freeBufferBlocks());
+			message(Text, text);
 			return;
 		}
 		break;
+	case 'U':
+		connectTextCommand(arg);
+		return;
 	case 'V':
 		if (!*arg) {
 			message(Text, "ZInkPacket WA8DED");

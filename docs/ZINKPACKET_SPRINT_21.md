@@ -118,6 +118,10 @@ jeweils `INVALID CHANNEL`. Die Bestätigung für `M UISC` war in beiden
 Läufen `00 00`. Die 151 beziehungsweise 184 `G`-Abfragen auf Kanal 0
 erhielten keine Code-2-Antwort.
 
+[Sprint 22](ZINKPACKET_SPRINT_22.md) ordnet die Kanal-5-Sondierung ein
+und zeigt, warum der DOSBox-Transport im Sprint-21-Mitschnitt das
+führende `ff` auf Kanal 255 verdoppelte.
+
 ### Rückstau
 
 Bei pausierter Kanal-0-Abfrage beobachtete der unabhängige KISS-Empfänger

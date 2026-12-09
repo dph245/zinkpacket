@@ -91,6 +91,7 @@ static bool ax25_link_cli(const char *line, char *reply);
 #if IS_ENABLED(CONFIG_ZEPHCORE_WA8DED)
 #include <app/Wa8dedHost.h>
 static bool process_wa8ded();
+static void process_wa8ded_connect_text();
 #endif
 
 #define ZEPHCORE_KISS_ACTIVE (IS_ENABLED(CONFIG_ZEPHCORE_AX25_KISS) || \
@@ -511,6 +512,9 @@ static void mesh_event_loop(void)
 			       MESH_EVENT_BLE_RX | MESH_EVENT_TX_DRAIN |
 			       MESH_EVENT_HOUSEKEEPING))) {
 			companion_mesh_ptr->loop();
+#if IS_ENABLED(CONFIG_ZEPHCORE_WA8DED)
+			process_wa8ded_connect_text();
+#endif
 		}
 #if IS_ENABLED(CONFIG_ZEPHCORE_AX25_LINK)
 		if (events & MESH_EVENT_AX25_TIMER) process_ax25_timer();
@@ -1029,7 +1033,15 @@ static bool receive_ax25_digi(const ax25_frame &frame, bool extended)
 static bool configure_ax25_link(const ax25_address &address);
 #if IS_ENABLED(CONFIG_ZEPHCORE_WA8DED)
 static bool ax25_uart_wa8ded;
-static Wa8dedHost wa8ded(kiss_uart, ax25_links, configure_ax25_link);
+static Wa8dedHost wa8ded(kiss_uart, ax25_links, configure_ax25_link, []() {
+	// TheFirmware reports free storage in legacy 32-byte blocks.
+	return unsigned(packet_mgr.getFreeCount() * sizeof(mesh::Packet) / 32);
+});
+
+static void process_wa8ded_connect_text()
+{
+	if (ax25_uart_wa8ded) wa8ded.sendConnectTexts();
+}
 #endif
 
 static void update_ax25_timer()
