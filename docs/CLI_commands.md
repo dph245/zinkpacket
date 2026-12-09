@@ -444,6 +444,8 @@ a UART text console.
 The optional channel is 1–4 and defaults to 1. In WA8DED, `Y` reports
 the four supported channels. `O 1` through `O 7` request a MAXFRAME ceiling.
 `O` reports the effective window of one outstanding I frame per link.
+The first WA8DED `D` waits for accepted host data to be acknowledged
+before it sends DISC. A second `D` while waiting forces the disconnect.
 Link state and the local callsign are volatile.
 See [Sprint 8](ZINKPACKET_SPRINT_8.md) for ownership and [Sprint 9](ZINKPACKET_SPRINT_9.md) for data transfer.
 

@@ -464,3 +464,115 @@ TEST(ax25_digi_bank_isolation, "UNIT-AX25-SEGMENT-009", "Backpressure, route con
 	CHECK(f.bank[0].buffered() == 2 && f.bank[1].buffered() == 0);
 	CHECK(f.cleared.back() == 2);
 }
+
+TEST(ax25_digi_reset_with_data, "UNIT-AX25-SEGMENT-010", "A reset with locally acknowledged data visibly releases both segments") {
+	for (bool forward : {true, false}) {
+		Fixture f;
+		const uint8_t requester = forward ? 0 : 1;
+		const uint8_t other = 1 - requester;
+		const auto &resetLink = forward ? f.digi.up() : f.digi.down();
+		const auto &otherLink = forward ? f.digi.down() : f.digi.up();
+		f.receive(AX25_SABM, true, true, 1);
+		f.digi.txComplete(0, true, 2);
+		f.digi.txComplete(1, true, 3);
+		f.receive(AX25_UA, false, false, 4);
+		f.receive(AX25_I, forward, true, 5);
+		f.digi.txComplete(other, true, 6);
+		CHECK(otherLink.dataPending());
+		auto second = incoming(AX25_I, forward, true);
+		second.control.send_sequence = 1;
+		CHECK(f.digi.receive(second, relay, false, 7));
+		f.digi.expire(7 + Ax25Link::T2Ms);
+		CHECK(resetLink.hasRxData() && f.digi.buffered() == 2);
+		CHECK(f.sent.back().segment == requester && f.sent.back().frame.control.type == AX25_RNR &&
+		      f.sent.back().frame.control.receive_sequence == 2);
+
+		const auto start = f.sent.size();
+		f.receive(AX25_SABM, forward, true, 1010);
+		CHECK(f.sent[start].segment == requester && f.sent[start].frame.control.type == AX25_DM &&
+		      f.sent[start].frame.control.poll_final && f.sent[start].tracked);
+		CHECK(f.sent.size() == start + 2);
+		CHECK(f.sent.back().segment == other && f.sent.back().frame.control.type == AX25_DISC);
+		CHECK(resetLink.state() == State::Releasing && otherLink.state() == State::Disconnecting);
+		f.digi.txComplete(requester, true, 1011);
+		CHECK(resetLink.result() == Ax25Link::Result::Refused);
+		// A retry cannot reopen one segment while its partner is disconnecting.
+		f.receive(AX25_SABM, forward, true, 1012);
+		f.verify(AX25_DM, requester, false, true);
+		CHECK(resetLink.state() == State::Down);
+		f.digi.txComplete(other, true, 1013);
+		f.receive(AX25_UA, !forward, false, 1014);
+		CHECK(!f.digi.active() && f.digi.buffered() == 0);
+		f.receive(AX25_SABM, true, true, 1015);
+		f.verify(AX25_UA, 0, false, true);
+		f.digi.txComplete(0, true, 1016);
+		f.verify(AX25_SABM, 1, true, true);
+	}
+}
+
+TEST(ax25_digi_clean_reset, "UNIT-AX25-SEGMENT-011", "After data has drained a SABM from either end rebuilds both sequence spaces") {
+	for (bool forward : {true, false}) {
+		DigiBankFixture f;
+		f.connect(0, 2, 1);
+		f.connect(1, 3, 5);
+		f.receive(AX25_I, 2, true, true, 10);
+		f.bank.txComplete(1, true, 11);
+		auto rr = incoming(AX25_RR, false, false, false);
+		rr.control.receive_sequence = 1;
+		CHECK(f.bank.receive(rr, relay, false, 12));
+		CHECK(f.bank[0].buffered() == 0 && f.bank[0].up().rxSequence() == 1 &&
+		      f.bank[0].down().txSequence() == 1);
+
+		const uint8_t requester = forward ? 0 : 1;
+		const uint8_t other = 1 - requester;
+		const auto &firstLink = forward ? f.bank[0].up() : f.bank[0].down();
+		const auto &otherLink = forward ? f.bank[0].down() : f.bank[0].up();
+		f.receive(AX25_SABM, 2, forward, true, 13);
+		CHECK(f.cleared == std::vector<uint8_t>({0, 2, 0}));
+		CHECK(f.sent.back().segment == requester && f.sent.back().frame.control.type == AX25_UA);
+		CHECK(firstLink.state() == State::Accepting && otherLink.state() == State::Down);
+		f.bank.txComplete(requester, true, 14);
+		CHECK(f.sent.back().segment == other && f.sent.back().frame.control.type == AX25_SABM);
+		f.bank.txComplete(other, true, 15);
+		f.receive(AX25_I, 2, forward, true, 16);
+		CHECK(f.sent.back().segment == requester && f.sent.back().frame.control.type == AX25_RNR &&
+		      f.sent.back().frame.control.receive_sequence == 0);
+		f.receive(AX25_UA, 2, !forward, false, 17);
+		CHECK(firstLink.state() == State::Up && otherLink.state() == State::Up);
+		CHECK(f.bank[0].up().rxSequence() == 0 && f.bank[0].down().txSequence() == 0);
+		CHECK(f.bank[1].up().state() == State::Up && f.bank[1].down().state() == State::Up);
+		f.receive(AX25_I, 2, true, true, 18);
+		CHECK(f.bank[0].up().rxSequence() == 1 && f.bank[0].down().dataPending());
+	}
+}
+
+TEST(ax25_digi_reset_queue_full, "UNIT-AX25-SEGMENT-012", "Reset signalling and both releases survive temporary TX admission failure") {
+	for (bool withData : {false, true}) {
+		Fixture f;
+		f.receive(AX25_SABM, true, true, 1);
+		f.digi.txComplete(0, true, 2);
+		f.digi.txComplete(1, true, 3);
+		f.receive(AX25_UA, false, false, 4);
+		f.receive(AX25_I, true, true, 5);
+		f.digi.txComplete(1, true, 6);
+		if (!withData) {
+			auto rr = incoming(AX25_RR, false, false, false);
+			rr.control.receive_sequence = 1;
+			CHECK(f.digi.receive(rr, relay, false, 7));
+		}
+
+		f.accept = !withData;
+		f.receive(AX25_SABM, true, true, 10);
+		if (!withData) {
+			f.accept = false;
+			f.digi.txComplete(0, true, 10); // UA succeeded, but the follower SABM could not queue.
+		}
+		CHECK(f.digi.active() && f.digi.nextWake(10) == Ax25Link::T2Ms);
+		const auto before = f.sent.size();
+		f.accept = true;
+		f.digi.expire(10 + Ax25Link::T2Ms);
+		CHECK(f.sent.size() == before + 2 && f.sent[before].segment == 0 && f.sent.back().segment == 1);
+		CHECK(f.sent[before].frame.control.type == (withData ? AX25_DM : AX25_DISC));
+		CHECK(f.sent.back().frame.control.type == AX25_DISC);
+	}
+}

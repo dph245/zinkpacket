@@ -65,16 +65,20 @@ void Ax25Digi::start(const ax25_frame &frame, uint8_t first)
 	split = first;
 	upstream.configure(destination);
 	downstream.configure(source);
-	downstreamStarted = false;
+	initiating = Upstream;
+	secondStarted = false;
+	restarting = false;
 	inUse = true;
 }
 
-bool Ax25Digi::receive(const ax25_frame &frame, const ax25_address &digi, bool extended, uint32_t now)
+bool Ax25Digi::receive(const ax25_frame &frame, const ax25_address &digi, bool extended, uint32_t now,
+		      ClearReplies clearReplies)
 {
 	if (frame.address_count <= 2 || frame.address_count > AX25_MAX_ADDRESSES ||
 	    frame.control.type == AX25_UI) return false;
 	auto segment = viaCount && sameAddress(digi, via[split]) ? match(frame) : Unmatched;
-	if (!inUse && !extended && frame.control.type == AX25_SABM) {
+	const bool alreadyActive = inUse;
+	if (!alreadyActive && !extended && frame.control.type == AX25_SABM) {
 		const int first = nextHop(frame, digi);
 		if (first >= 0) {
 			start(frame, first);
@@ -90,7 +94,35 @@ bool Ax25Digi::receive(const ax25_frame &frame, const ax25_address &digi, bool e
 	    frame.pid_length + frame.information_length > MAX_PACKET_PAYLOAD) return true;
 	auto direct = frame;
 	direct.address_count = 2;
-	(segment == Upstream ? upstream : downstream).receive(direct, now);
+	auto &link = segment == Upstream ? upstream : downstream;
+	using State = Ax25Link::State;
+	using Result = Ax25Link::Result;
+	if (alreadyActive && frame.control.type == AX25_SABM && frame.addresses[0].address_flag) {
+		if (link.state() == State::Down) {
+			// The pair still owns the path while its other segment opens or closes.
+			link.emit(Ax25Link::returnRoute(direct), AX25_DM, false, frame.control.poll_final);
+			return true;
+		}
+		const bool hasData = buffered() != 0;
+		if (upstream.state() == State::Up && downstream.state() == State::Up &&
+		    (hasData || segment != initiating || upstream.receivedInSequence || downstream.receivedInSequence)) {
+			if (clearReplies) clearReplies(upstream.slot);
+			if (hasData) {
+				link.beginAnswer(State::Releasing, direct, now, Result::Refused);
+				if (segment == Upstream) close(downstream, downstreamRelease, now);
+				else close(upstream, upstreamRelease, now);
+				advance(now);
+				return true;
+			}
+			// Start a fresh sequence space on both segments after a real reset.
+			upstream.finish(State::Down, Result::None);
+			downstream.finish(State::Down, Result::None);
+			initiating = segment;
+			secondStarted = false;
+			restarting = true;
+		}
+	}
+	link.receive(direct, now);
 	advance(now);
 	return true;
 }
@@ -110,18 +142,27 @@ void Ax25Digi::advance(uint32_t now)
 {
 	using State = Ax25Link::State;
 	if (!inUse) return;
-	if (upstream.state() == State::Up && !downstreamStarted) {
-		downstreamStarted = true;
-		downstream.connect(destination);
+	auto &first = initiating == Upstream ? upstream : downstream;
+	auto &second = initiating == Upstream ? downstream : upstream;
+	if (first.state() == State::Up && !secondStarted) {
+		secondStarted = true;
+		second.connect(first.localAddress());
 	}
-	const bool upstreamEnded = upstream.state() == State::Down;
-	const bool downstreamEnded = downstreamStarted && downstream.state() == State::Down;
+	if (restarting && (first.state() == State::Down ||
+	    (secondStarted && second.state() != State::Connecting))) {
+		// A failed rebuild can leave the opposite station on the old link.
+		if (second.state() == State::Down && second.result() != Ax25Link::Result::Refused &&
+		    second.result() != Ax25Link::Result::Released) second.releaseAfterFailure = true;
+		restarting = false;
+	}
+	const bool upstreamEnded = upstream.state() == State::Down && (initiating == Upstream || secondStarted);
+	const bool downstreamEnded = downstream.state() == State::Down && (initiating == Downstream || secondStarted);
 	if (upstreamRelease.pending || upstream.releaseAfterFailure ||
-	    (downstreamEnded && upstream.state() == State::Up)) {
+	    downstreamEnded) {
 		close(upstream, upstreamRelease, now);
 	}
 	if (downstreamRelease.pending || downstream.releaseAfterFailure ||
-	    (upstreamEnded && (downstream.state() == State::Up || downstream.state() == State::Connecting))) {
+	    upstreamEnded) {
 		close(downstream, downstreamRelease, now);
 	}
 	const bool releasing = upstreamRelease.pending || downstreamRelease.pending;
@@ -211,7 +252,7 @@ bool Ax25Digis::receive(const ax25_frame &frame, const ax25_address &digi, bool 
 		const bool match = pair.matches(frame, digi);
 		if (pair.active()) {
 			if (match) {
-				const bool owned = pair.receive(frame, digi, extended, now);
+				const bool owned = pair.receive(frame, digi, extended, now, clearReplies);
 				retire(pair);
 				return owned;
 			}

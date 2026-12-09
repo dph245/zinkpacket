@@ -17,6 +17,8 @@
   over BLE. [WA8DED commands and XPacket setup](../docs/ZINKPACKET_SPRINT_10.md)
   WA8DED accepts XPacket's post-connect MAXFRAME request. The effective
   window remains one outstanding I frame per link.
+  The first WA8DED `D` drains accepted host data before disconnecting.
+  A second `D` during the drain forces the disconnect.
 
 - AX.25 waits for on-air UA completion before reporting an incoming
   connection. The reply deadline only cancels queued UA frames. Stations
@@ -33,6 +35,8 @@
   refused at capacity. Transparent digipeating is the boot default.
   A terminal data error releases both segments of the affected pair and
   frees their buffers. [Sprint 19](../docs/ZINKPACKET_SPRINT_19.md)
+  A reset with buffered data is refused and both segments close. A reset
+  after delivery rebuilds both segments. [Review-Fix A](../docs/ZINKPACKET_REVIEW_FIX_A.md)
 
 - `set radio.txband` configures one regional TX band and airtime limit per
   radio for MeshCore and AX.25. AX.25 is available on radio presets supported
