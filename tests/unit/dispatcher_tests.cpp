@@ -1,6 +1,6 @@
 #include "dispatcher_fixture.h"
 #include <mesh/LbtBackoff.h>
-#include <app/Ax25Link.h>
+#include <app/Ax25Digi.h>
 #include <zephpacket/ax25.h>
 #include <zephyr/sys/printk.h>
 #include <cstring>
@@ -959,4 +959,345 @@ TEST(dispatcher_segmented_cold_pool, "UNIT-AX25-DIGI-COLD", "A relay can answer 
 	CHECK(dispatcher.queueAx25Link(ax25Ui, sizeof(ax25Ui), +[](bool, uint32_t) {}, 0, AX25_LINK_CONTEXTS));
 	CHECK(pool.getFreeCount() == ZC_PACKET_QUEUE_SIZE - 1);
 	CHECK(dispatcher.cancelAx25LinkTx(false, AX25_LINK_CONTEXTS));
+}
+
+namespace {
+const ax25_address reviewA{{'R', 'E', 'V', 'A'}, 4, 1, false};
+const ax25_address reviewB{{'R', 'E', 'V', 'B'}, 4, 2, false};
+const ax25_address reviewRelay{{'D', 'I', 'G', 'I'}, 4, 7, false};
+const uint8_t reviewData[]{0x00, 0xc0, 0xdb, 0xff};
+
+void injectReviewFrame(Fixture &node, bool forward, ax25_frame_type type, bool command,
+		       bool pf, uint8_t nr = 0, bool routed = false, uint8_t ns = 0)
+{
+	ax25_frame frame{};
+	frame.address_count = routed ? 3 : 2;
+	frame.addresses[0] = forward ? reviewB : reviewA;
+	frame.addresses[1] = forward ? reviewA : reviewB;
+	frame.addresses[0].address_flag = command;
+	frame.addresses[1].address_flag = !command;
+	if (routed) frame.addresses[2] = reviewRelay;
+	frame.control.type = type;
+	frame.control.poll_final = pf;
+	frame.control.receive_sequence = nr;
+	frame.control.send_sequence = ns;
+	if (type == AX25_I) {
+		frame.pid[0] = 0xf0;
+		frame.pid_length = 1;
+		frame.information = reviewData;
+		frame.information_length = sizeof(reviewData);
+	}
+	uint8_t bytes[AX25_MAX_FRAME_SIZE];
+	size_t written;
+	CHECK(ax25_encode(&frame, bytes, sizeof(bytes), &written) == AX25_OK);
+	node.radio.incoming.emplace_back(bytes, bytes + written);
+	node.dispatcher.loop();
+}
+
+ax25_control lastReviewTx(const Fixture &node)
+{
+	CHECK(!node.radio.sent.empty());
+	const auto &bytes = node.radio.sent.back();
+	ax25_frame frame{};
+	CHECK(ax25_decode(bytes.data(), bytes.size(), &frame) == AX25_OK);
+	return frame.control;
+}
+
+void openReviewEndpoint(Ax25TestNode &node)
+{
+	injectReviewFrame(node, false, AX25_SABM, true, true);
+	CHECK(node.link.state() == State::Accepting && node.radio.active);
+	CHECK(lastReviewTx(node).type == AX25_UA);
+	node.clock.now += 100;
+	node.complete();
+	CHECK(node.link.state() == State::Up);
+}
+}
+
+TEST(review_ax25_completion_after_cancel, "REVIEW-AX25-21-30-001", "Old completion or timeout after cancel cannot settle a reused Dispatcher slot") {
+	for (bool oldTxDone : {true, false}) {
+		for (bool reset : {true, false}) {
+			Ax25TestNode node(0, reviewA);
+			openReviewEndpoint(node);
+			CHECK(node.link.sendData(reviewData, sizeof(reviewData)));
+			node.dispatcher.loop();
+			CHECK(node.radio.active && lastReviewTx(node).type == AX25_I);
+			CHECK(!node.dispatcher.cancelAx25LinkTx(true, 0));
+			node.clock.now += 20;
+
+			// A radio receive cannot run inside Dispatcher::loop() while a TX
+			// is owned. Injecting here would falsely test impossible ordering.
+			// A host DISC can force cancellation while the I frame is in flight.
+			if (reset) {
+				// Exercise the link's receive/reset boundary while the
+				// old packet is still registered with the Dispatcher.
+				ax25_frame sabm{};
+				sabm.address_count = 2;
+				sabm.addresses[0] = reviewA;
+				sabm.addresses[1] = reviewB;
+				sabm.addresses[0].address_flag = true;
+				sabm.control.type = AX25_SABM;
+				sabm.control.poll_final = true;
+				node.link.receive(sabm, node.clock.now);
+			} else {
+				CHECK(node.link.disconnect());
+			}
+			const auto closing = reset ? State::Releasing : State::Disconnecting;
+			CHECK(node.link.state() == closing && node.link.waitingForTx());
+			CHECK(!node.link.timerRunning() && node.link.txSequence() == 0 && node.txPool.used() == 0);
+			CHECK(node.pool.getFreeCount() == 30);
+
+			node.clock.now += 400;
+			if (oldTxDone) {
+				node.complete();
+			} else {
+				node.radio.active = false;
+				node.dispatcher.loop();
+			}
+			CHECK(node.link.state() == closing && node.link.waitingForTx());
+			CHECK(!node.link.timerRunning() && node.link.attempts() == 0);
+			CHECK(node.radio.active && node.pool.getFreeCount() == 31);
+			CHECK(lastReviewTx(node).type == (reset ? AX25_DM : AX25_DISC));
+
+			node.clock.now += 100;
+			node.complete();
+			if (!reset) {
+				CHECK(node.link.timerRunning() && node.link.attempts() == 1);
+				injectReviewFrame(node, false, AX25_UA, false, true);
+			}
+			CHECK(node.link.state() == State::Down && node.pool.getFreeCount() == 32);
+			openReviewEndpoint(node);
+			CHECK(node.link.sendData(reviewData, sizeof(reviewData)));
+			node.dispatcher.loop();
+			node.clock.now += 100;
+			node.complete();
+			CHECK(lastReviewTx(node).send_sequence == 0 && node.link.txOutstanding() == 1);
+			injectReviewFrame(node, false, AX25_RR, false, false, 1);
+			CHECK(node.link.dataAcknowledged() == 1 && node.txPool.used() == 0);
+		}
+	}
+
+	// At the real RX boundary a SABM can replace a queued I frame before
+	// handoff. The Dispatcher sends only DM for the old session.
+	Ax25TestNode node(0, reviewA);
+	openReviewEndpoint(node);
+	CHECK(node.link.sendData(reviewData, sizeof(reviewData)));
+	CHECK(node.radio.sent.size() == 1 && node.pool.getOutboundTotal() == 1);
+	injectReviewFrame(node, false, AX25_SABM, true, true);
+	CHECK(node.link.state() == State::Releasing && node.link.result() == Ax25Link::Result::Reset);
+	CHECK(node.radio.sent.size() == 2 && lastReviewTx(node).type == AX25_DM);
+	CHECK(node.pool.getOutboundTotal() == 0 && node.txPool.used() == 0);
+	node.clock.now += 100;
+	node.complete();
+	CHECK(node.link.state() == State::Down && node.pool.getFreeCount() == 32);
+	openReviewEndpoint(node);
+}
+
+TEST(review_ax25_airtime_admission, "REVIEW-AX25-21-30-002", "Pacing alone defers radio TX, while a paced full packet queue discards accepted I data") {
+	for (bool full : {false, true}) {
+		Ax25TestNode node(0, reviewA);
+		openReviewEndpoint(node);
+		node.dispatcher.tx_band = {902000000, 928000000, 1};
+		node.link.setMaxFrame(2);
+		CHECK(node.link.sendData(reviewData, sizeof(reviewData)));
+		const uint8_t second[]{0x70, 0x71};
+		CHECK(node.link.sendData(second, sizeof(second)));
+		node.dispatcher.loop();
+		CHECK(node.radio.active && lastReviewTx(node).type == AX25_I);
+		CHECK(node.link.txBuffered() == 2 && node.txPool.used() == 2);
+		if (full) {
+			while (node.pool.getFreeCount()) node.dispatcher.sendPacket(node.packet(), 1);
+			CHECK(node.pool.getOutboundTotal() == 31);
+		}
+		node.clock.now += 100;
+		const auto firstDone = node.clock.now;
+		node.complete();
+		if (full) {
+			// A new MeshCore packet takes the entry the callback's completed
+			// radio packet has just returned to the shared Dispatcher pool.
+			CHECK(node.pool.getFreeCount() == 1);
+			node.dispatcher.sendPacket(node.packet(), 1);
+		}
+		CHECK(!node.radio.active && node.radio.sent.size() == 2);
+		node.clock.now += 1;
+		injectReviewFrame(node, false, AX25_RR, false, false, 1);
+		CHECK(node.link.txOutstanding() == 0 && !node.link.timerRunning());
+		CHECK(node.link.dataAcknowledged() == 1 && node.txPool.used() == 1);
+		CHECK(node.link.waitingForTx() == !full);
+		const auto admissionDeadline = firstDone + Ax25Link::T1Ms;
+		for (node.clock.now = firstDone + Ax25Link::T2Ms; node.clock.now < admissionDeadline;
+		     node.clock.now += Ax25Link::T2Ms) {
+			node.dispatcher.loop();
+			node.link.expire(node.clock.now, 0);
+			CHECK(node.radio.sent.size() == 2 && node.link.state() == State::Up && node.txPool.used() == 1);
+		}
+		node.dispatcher.loop();
+		node.link.expire(node.clock.now, 0);
+		CHECK(node.radio.sent.size() == 2);
+		const uint32_t resume = firstDone + (node.radio.airtime + 1) * 999;
+		if (full) {
+			CHECK(node.link.state() == State::Down && node.link.result() == Ax25Link::Result::TxFailed);
+			CHECK(node.txPool.used() == 0 && node.pool.getOutboundTotal() == 32);
+			node.clock.now = resume;
+			node.dispatcher.loop();
+			CHECK(node.radio.active && node.radio.sent.back().size() == 3);
+			node.clock.now += 100;
+			node.complete();
+			CHECK(node.dispatcher.getNumSentAx25() == 2 && node.pool.getFreeCount() == 1);
+			CHECK(node.link.state() == State::Down && node.txPool.used() == 0);
+		} else {
+			CHECK(node.link.state() == State::Up && node.link.waitingForTx() && node.txPool.used() == 1);
+			node.clock.now = resume - 1;
+			node.dispatcher.loop();
+			CHECK(node.radio.sent.size() == 2);
+			++node.clock.now;
+			node.dispatcher.loop();
+			CHECK(node.radio.active && node.radio.sent.size() == 3);
+			const auto &bytes = node.radio.sent.back();
+			ax25_frame frame{};
+			CHECK(ax25_decode(bytes.data(), bytes.size(), &frame) == AX25_OK);
+			CHECK(frame.control.type == AX25_I && frame.control.send_sequence == 1);
+			CHECK(frame.information_length == sizeof(second) && !memcmp(frame.information, second, sizeof(second)));
+			node.clock.now += 100;
+			node.complete();
+			injectReviewFrame(node, false, AX25_RR, false, false, 2);
+			CHECK(node.link.state() == State::Up && node.link.dataAcknowledged() == 2 && node.txPool.used() == 0);
+		}
+	}
+}
+
+namespace {
+struct ReviewRelayNode : Fixture {
+	static ReviewRelayNode *current;
+	Ax25TxPool txPool;
+	Ax25Digis bank{txPool,
+		[](uint8_t segment, const ax25_frame &frame, bool tracked, uint32_t lifetime) {
+			auto routed = frame;
+			current->bank[segment / 2].addPath(segment % 2, routed);
+			uint8_t bytes[AX25_MAX_FRAME_SIZE];
+			size_t written;
+			CHECK(ax25_encode(&routed, bytes, sizeof(bytes), &written) == AX25_OK);
+			const auto slot = (tracked ? AX25_LINK_CONTEXTS : AX25_DIGI_REPLY_BASE) + segment;
+			const auto noop = +[](bool, uint32_t) {};
+			const auto up = +[](bool sent, uint32_t now) { current->bank.txComplete(0, sent, now); };
+			const auto down = +[](bool sent, uint32_t now) { current->bank.txComplete(1, sent, now); };
+			CHECK(segment < 2);
+			return current->dispatcher.queueAx25Link(bytes, written, tracked ? (segment ? down : up) : noop,
+								 lifetime, slot);
+		},
+		[](uint8_t segment, bool queuedOnly) {
+			return current->dispatcher.cancelAx25LinkTx(queuedOnly, AX25_LINK_CONTEXTS + segment);
+		},
+		[](uint8_t segment) {
+			current->dispatcher.cancelAx25LinkTx(false, AX25_DIGI_REPLY_BASE + segment);
+			current->dispatcher.cancelAx25LinkTx(false, AX25_DIGI_REPLY_BASE + segment + 1);
+		},
+	};
+	ReviewRelayNode()
+	{
+		current = this;
+		dispatcher.window = 3600000;
+		begin(10);
+		bank.setT3Interval(0);
+		dispatcher.setAx25DigiRx([](const ax25_frame &frame, bool extended) {
+			return current->bank.receive(frame, reviewRelay, extended, current->clock.now);
+		});
+	}
+	void rx(bool forward, ax25_frame_type type, bool command, bool pf, uint8_t nr = 0, uint8_t ns = 0)
+	{
+		injectReviewFrame(*this, forward, type, command, pf, nr, true, ns);
+	}
+	void finishTx()
+	{
+		CHECK(radio.active);
+		clock.now += radio.airtime;
+		complete();
+	}
+	void advanceTo(uint32_t now)
+	{
+		CHECK(now >= clock.now);
+		clock.now = now;
+		dispatcher.loop();
+		bank.expire(now);
+	}
+};
+ReviewRelayNode *ReviewRelayNode::current;
+}
+
+TEST(review_ax25_drain_under_airtime, "REVIEW-AX25-21-30-004", "The 30-second relay drain bounds retention even while the next TX is legally paced") {
+	for (uint16_t duty : {1U, 50U}) {
+		ReviewRelayNode node;
+		node.rx(true, AX25_SABM, true, true);
+		CHECK(lastReviewTx(node).type == AX25_UA);
+		node.finishTx();
+		CHECK(lastReviewTx(node).type == AX25_SABM);
+		node.finishTx();
+		node.rx(false, AX25_UA, false, true);
+		CHECK(node.bank[0].up().state() == State::Up && node.bank[0].down().state() == State::Up);
+
+		node.rx(true, AX25_I, true, true);
+		CHECK(lastReviewTx(node).type == AX25_I && lastReviewTx(node).send_sequence == 0);
+		node.finishTx();
+		CHECK(lastReviewTx(node).type == AX25_RR && lastReviewTx(node).receive_sequence == 1);
+		node.finishTx();
+		node.rx(false, AX25_RNR, false, false);
+		node.rx(true, AX25_I, true, true, 0, 1);
+		CHECK(node.bank[0].up().hasRxData() && node.bank[0].down().txOutstanding() == 1);
+
+		node.dispatcher.tx_band = {902000000, 928000000, duty};
+		node.clock.now += Ax25Link::T2Ms;
+		node.bank.expire(node.clock.now);
+		node.dispatcher.loop();
+		CHECK(lastReviewTx(node).type == AX25_RNR && lastReviewTx(node).receive_sequence == 2 &&
+		      lastReviewTx(node).poll_final);
+		node.finishTx();
+		const auto silence = ((node.radio.airtime + 1) * (1000U - duty) + duty - 1) / duty;
+		const auto resume = node.clock.now + silence;
+		const auto beforeDisc = node.radio.sent.size();
+		const auto discReceived = ++node.clock.now;
+		node.rx(true, AX25_DISC, true, true);
+
+		// The peer clears RNR and acknowledges the first I. The relay can admit
+		// the second I to the Dispatcher, but the radio is still paced.
+		++node.clock.now;
+		node.rx(false, AX25_RR, false, false, 1);
+		CHECK(!node.bank[0].up().hasRxData() && node.bank[0].down().waitingForTx());
+		CHECK(!node.bank[0].down().timerRunning() && node.txPool.used() == 1);
+		CHECK(node.radio.sent.size() == beforeDisc);
+		if (duty == 1) {
+			const auto deadline = discReceived + Ax25Link::SetupRetryWindowMs;
+			CHECK(resume > deadline);
+			node.advanceTo(discReceived + Ax25Link::T1Ms);
+			CHECK(node.bank[0].up().state() == State::Down);
+			node.advanceTo(deadline - 1);
+			CHECK(node.bank[0].down().state() == State::Up && node.txPool.used() == 1);
+			CHECK(node.bank.nextWake(node.clock.now) == 1);
+			node.advanceTo(deadline);
+			CHECK(node.bank[0].down().state() == State::Disconnecting && node.txPool.used() == 0);
+			CHECK(node.radio.sent.size() == beforeDisc && node.pool.getOutboundTotal() == 1);
+			node.advanceTo(resume);
+			CHECK(node.radio.sent.size() == beforeDisc + 1 && lastReviewTx(node).type == AX25_DISC);
+		} else {
+			node.advanceTo(resume);
+			CHECK(node.radio.sent.size() == beforeDisc + 1 && lastReviewTx(node).type == AX25_UA);
+			node.finishTx();
+			node.advanceTo(node.clock.now + silence);
+			const auto &bytes = node.radio.sent.back();
+			ax25_frame forwarded{};
+			CHECK(ax25_decode(bytes.data(), bytes.size(), &forwarded) == AX25_OK);
+			CHECK(forwarded.control.type == AX25_I && forwarded.control.send_sequence == 1);
+			CHECK(forwarded.information_length == sizeof(reviewData) &&
+			      !memcmp(forwarded.information, reviewData, sizeof(reviewData)));
+			node.finishTx();
+			node.rx(false, AX25_RR, false, false, 2);
+			CHECK(node.txPool.used() == 0);
+			node.advanceTo(node.clock.now + silence);
+			CHECK(lastReviewTx(node).type == AX25_DISC);
+			CHECK(node.clock.now < discReceived + Ax25Link::SetupRetryWindowMs);
+		}
+		node.finishTx();
+		node.rx(false, AX25_UA, false, true);
+		CHECK(node.bank.active() == 0 && node.bank.buffered() == 0 && node.txPool.used() == 0);
+		CHECK(node.pool.getFreeCount() == 32);
+	}
 }
