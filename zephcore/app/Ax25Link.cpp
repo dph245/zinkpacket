@@ -66,7 +66,8 @@ bool Ax25Link::emit(const Route &to, ax25_frame_type type, bool command, bool pf
 		frame.control.receive_sequence = vr;
 	}
 	if (type == AX25_I) {
-		const auto &info = txWindow[(txHead + ((queuedSequence - va) & 7)) % MaxWindow];
+		const auto index = txWindow[(txHead + ((queuedSequence - va) & 7)) % MaxWindow];
+		const auto &info = pool.frames[index];
 		frame.control.send_sequence = queuedSequence;
 		memcpy(frame.pid, info.bytes, info.pidLength);
 		frame.pid_length = info.pidLength;
@@ -175,7 +176,8 @@ void Ax25Link::finish(State state, Result result)
 	dataAdmissionPending = false;
 	replyPending = replyFinal = false;
 	vs = va = vr = 0;
-	txHead = txCount = replay = recoveryCount = 0;
+	releaseData(txCount);
+	txHead = replay = recoveryCount = 0;
 	if (state == State::Down && current != State::Down) windowOverride = 0;
 	if (receiveMode != ReceiveMode::Endpoint) rxAvailable = false;
 	pollOutstanding = peerBusy = localBusy = rejectSent = receivedInSequence = false;
@@ -242,14 +244,17 @@ void Ax25Link::setMaxFrame(uint8_t window, uint32_t now)
 bool Ax25Link::sendInformation(const uint8_t *data, size_t length, const uint8_t *pid, uint8_t pidLength)
 {
 	if (!canSendData() || length > maxTxInfo() + 1 - pidLength) return false;
-	auto &info = txWindow[(txHead + txCount) % MaxWindow];
+	const auto index = pool.acquire(dataPending());
+	if (index == Ax25TxPool::NoEntry) return false;
+	auto &info = pool.frames[index];
 	memcpy(info.bytes, pid, pidLength);
 	if (length) memcpy(info.bytes + pidLength, data, length);
 	info.pidLength = pidLength;
 	info.length = length;
+	txWindow[(txHead + txCount) % MaxWindow] = index;
 	++txCount;
 	if (startData()) return true;
-	--txCount;
+	pool.release(index, --txCount != 0);
 	return false;
 }
 
@@ -303,8 +308,7 @@ void Ax25Link::acknowledge(uint8_t nr, uint32_t now)
 	const unsigned count = (nr - va) & 7;
 	if (!count) return;
 	if (queued == Tx::Data && unsigned((queuedSequence - va) & 7) < count) cancelQueued();
-	txHead = (txHead + count) % MaxWindow;
-	txCount -= count;
+	releaseData(count);
 	va = nr;
 	if (replay > txOutstanding()) replay = txOutstanding();
 	if (queued == Tx::Poll && !pollOutstanding && !dataPending()) cancelQueued();
@@ -313,6 +317,14 @@ void Ax25Link::acknowledge(uint8_t nr, uint32_t now)
 		t1Running = queued != Tx::Poll && txOutstanding() != 0;
 		t1Deferred = false;
 		t1Started = now;
+	}
+}
+
+void Ax25Link::releaseData(unsigned count)
+{
+	while (count--) {
+		pool.release(txWindow[txHead], --txCount != 0);
+		txHead = (txHead + 1) % MaxWindow;
 	}
 }
 
@@ -446,7 +458,9 @@ void Ax25Link::receive(const ax25_frame &frame, uint32_t now)
 				}
 				return;
 			}
-			if (current == State::Down || (samePeer && current == State::Up)) {
+			if (samePeer && current == State::Up && dataPending()) {
+				beginAnswer(State::Releasing, frame, now, Result::Reset);
+			} else if (current == State::Down || (samePeer && current == State::Up)) {
 				beginAnswer(State::Accepting, frame, now);
 			} else {
 				emit(returnRoute(frame), samePeer && current == State::Connecting ? AX25_UA : AX25_DM, false, pf);
@@ -514,6 +528,7 @@ void Ax25Link::beginAnswer(State state, const ax25_frame &frame, uint32_t now, R
 		rxAvailable = false;
 		if (receiveMode == ReceiveMode::Endpoint) windowOverride = maxFrame();
 	}
+	if (state == State::Releasing && result == Result::None) result = Result::Released;
 	finish(state, result);
 	route = returnRoute(frame);
 	sentAttempts = 0;
@@ -536,11 +551,11 @@ void Ax25Link::tryAnswer(uint32_t now)
 			return;
 		}
 		queued = Tx::None;
-		finish(State::Down, current == State::Accepting ? Result::Timeout :
-		       lastResult == Result::Refused ? Result::Refused : Result::Released);
+		finish(State::Down, current == State::Accepting ? Result::Timeout : lastResult);
 	} else if (!waitingForTx()) {
 		t2Started = now;
-		if (emit(route, lastResult == Result::Refused ? AX25_DM : AX25_UA,
+		const bool refused = lastResult == Result::Refused || lastResult == Result::Reset;
+		if (emit(route, refused ? AX25_DM : AX25_UA,
 			 false, answerFinal, lifetime)) queued = Tx::Answer;
 	}
 }
@@ -553,7 +568,7 @@ void Ax25Link::txComplete(bool sent, uint32_t now)
 	t1Deferred = false;
 	if (sentFrame == Tx::Answer) {
 		if (current == State::Releasing) {
-			finish(State::Down, lastResult == Result::Refused ? Result::Refused : Result::Released);
+			finish(State::Down, lastResult);
 		} else if (sent) {
 			t3Started = now;
 			finish(State::Up, Result::Connected);

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "test.h"
 #include <app/Ax25Link.h>
+#include <optional>
 
 namespace {
 using State = Ax25Link::State;
@@ -14,30 +15,13 @@ unsigned cancelled;
 bool queueAvailable;
 bool inRadio;
 
-Ax25Link link()
-{
-	outgoing.clear();
-	outgoingData.clear();
-	cancelled = 0;
-	queueAvailable = true;
-	inRadio = false;
-	Ax25Link result([](uint8_t, const ax25_frame &frame, bool tracked, uint32_t lifetime) {
-		CHECK(tracked == (frame.addresses[0].address_flag || lifetime));
-		if (!queueAvailable) return false;
-		outgoing.push_back(frame);
-		outgoingData.emplace_back();
-		if (frame.information_length) {
-			outgoingData.back().assign(frame.information, frame.information + frame.information_length);
-		}
-		return true;
-	}, [](uint8_t, bool queuedOnly) {
-		if (queuedOnly && inRadio) return false;
-		++cancelled;
-		return true;
-	});
-	CHECK(result.configure(local));
-	return result;
-}
+Ax25TxPool txPool;
+
+struct TestLink : Ax25Link {
+	explicit TestLink(bool makeConnected = false);
+};
+
+TestLink link() { return TestLink(); }
 
 ax25_frame inbound(ax25_frame_type type, bool command, bool pf, ax25_address source = peer)
 {
@@ -81,15 +65,37 @@ ax25_frame supervisory(ax25_frame_type type, uint8_t nr, bool pf = false, bool c
 	return frame;
 }
 
-Ax25Link connected()
+TestLink::TestLink(bool makeConnected)
+	: Ax25Link(txPool, [](uint8_t, const ax25_frame &frame, bool tracked, uint32_t lifetime) {
+		CHECK(tracked == (frame.addresses[0].address_flag || lifetime));
+		if (!queueAvailable) return false;
+		outgoing.push_back(frame);
+		outgoingData.emplace_back();
+		if (frame.information_length) {
+			outgoingData.back().assign(frame.information, frame.information + frame.information_length);
+		}
+		return true;
+	}, [](uint8_t, bool queuedOnly) {
+		if (queuedOnly && inRadio) return false;
+		++cancelled;
+		return true;
+	})
 {
-	auto result = link();
-	result.receive(inbound(AX25_SABM, true, true), 0);
-	result.txComplete(true, 1);
-	CHECK(result.state() == State::Up);
 	outgoing.clear();
-	return result;
+	outgoingData.clear();
+	cancelled = 0;
+	queueAvailable = true;
+	inRadio = false;
+	CHECK(configure(::local));
+	if (makeConnected) {
+		receive(inbound(AX25_SABM, true, true), 0);
+		txComplete(true, 1);
+		CHECK(state() == State::Up);
+		outgoing.clear();
+	}
 }
+
+TestLink connected() { return TestLink(true); }
 }
 
 TEST(ax25_link_outgoing, "UNIT-AX25-LINK-001", "Outgoing setup and release require a matching Final after TX") {
@@ -561,7 +567,7 @@ TEST(ax25_link_via_endpoint, "UNIT-AX25-LINK-008", "Only fully repeated frames r
 TEST(ax25_link_contexts, "UNIT-AX25-LINK-009", "Four bounded contexts maintain distinct peers and refuse a fifth") {
 	static std::vector<std::pair<uint8_t, ax25_frame>> emitted;
 	emitted.clear();
-	Ax25Links bank([](uint8_t slot, const ax25_frame &frame, bool, uint32_t) {
+	Ax25Links bank(txPool, [](uint8_t slot, const ax25_frame &frame, bool, uint32_t) {
 		emitted.emplace_back(slot, frame);
 		return true;
 	}, [](uint8_t, bool) { return true; });
@@ -590,10 +596,54 @@ TEST(ax25_link_contexts, "UNIT-AX25-LINK-009", "Four bounded contexts maintain d
 	CHECK(bank[0].state() == State::Up && bank[2].state() == State::Up && bank[3].state() == State::Up);
 }
 
+TEST(ax25_tx_pool_quota, "UNIT-AX25-DATA-012", "All twelve segments retain one reserved entry when the shared quota is exhausted") {
+	Ax25TxPool pool;
+	std::optional<Ax25Link> links[AX25_LINK_CONTEXTS + AX25_DIGI_SEGMENTS];
+	queueAvailable = true;
+	for (auto &entry : links) {
+		auto &link = entry.emplace(pool, [](uint8_t, const ax25_frame &, bool, uint32_t) {
+			return queueAvailable;
+		}, [](uint8_t, bool) { return true; });
+		CHECK(link.configure(local));
+		link.receive(inbound(AX25_SABM, true, true), 0);
+		link.txComplete(true, 1);
+		link.setMaxFrame(7);
+	}
+	queueAvailable = false;
+	CHECK(!links[0]->sendData(payload, sizeof(payload)) && pool.used() == 0);
+	queueAvailable = true;
+	for (unsigned i = 0; i < 2; ++i) {
+		for (unsigned j = 0; j < 7; ++j) CHECK(links[i]->sendData(payload, sizeof(payload)));
+	}
+	CHECK(pool.used() == 14 && pool.sharedUsed() == 12);
+	for (unsigned i = 2; i < std::size(links); ++i) {
+		CHECK(links[i]->sendData(payload, sizeof(payload)));
+		CHECK(!links[i]->sendData(payload, sizeof(payload)));
+		CHECK(links[i]->txBuffered() == 1);
+	}
+	CHECK(pool.used() == 24);
+	links[0]->txComplete(true, 2);
+	links[0]->receive(supervisory(AX25_RR, 1), 3);
+	CHECK(pool.used() == 23 && pool.sharedUsed() == 11);
+	CHECK(links[2]->sendData(payload, sizeof(payload)) && pool.used() == 24);
+	links[0]->receive(inbound(AX25_SABM, true, true), 4);
+	CHECK(links[0]->state() == State::Releasing && pool.used() == 18);
+	links[0]->txComplete(true, 5);
+	CHECK(links[0]->result() == Result::Reset);
+	links[1]->txComplete(false, 6);
+	CHECK(links[1]->result() == Result::TxFailed && pool.used() == 11);
+	for (unsigned i = 2; i < std::size(links); ++i) {
+		links[i]->receive(inbound(AX25_DISC, true, true), 7);
+		links[i]->txComplete(true, 8);
+		CHECK(links[i]->result() == Result::Released);
+	}
+	CHECK(pool.used() == 0 && pool.sharedUsed() == 0);
+}
+
 TEST(ax25_link_context_independence, "UNIT-AX25-LINK-010", "Link timers, acknowledgements and receive backpressure are independent") {
 	static std::vector<std::pair<uint8_t, ax25_frame>> emitted;
 	emitted.clear();
-	Ax25Links bank([](uint8_t slot, const ax25_frame &frame, bool, uint32_t) {
+	Ax25Links bank(txPool, [](uint8_t slot, const ax25_frame &frame, bool, uint32_t) {
 		emitted.emplace_back(slot, frame);
 		return true;
 	}, [](uint8_t, bool) { return true; });

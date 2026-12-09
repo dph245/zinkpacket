@@ -56,6 +56,11 @@
   and `ax25.digi.maxframe` configures intelligent relay segments.
   The boot default is 1. [Sprint 24](../docs/ZINKPACKET_SPRINT_24.md)
 
+- AX.25 uses a separate 24-entry transmit pool with a guaranteed entry
+  for every endpoint or intelligent relay segment. The Heltec V3 BLE
+  and WLAN profiles each save 10,000 B of static DRAM.
+  [Sprint 26](../docs/ZINKPACKET_SPRINT_26.md)
+
 - `set radio.txband` configures one regional TX band and airtime limit per
   radio for MeshCore and AX.25. AX.25 is available on radio presets supported
   by the hardware. The optional TX band is off by default.

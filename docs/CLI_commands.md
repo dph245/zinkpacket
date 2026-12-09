@@ -444,10 +444,13 @@ a UART text console.
 | `ax25 sendhex [channel] HEX` | Queues 1–60 data bytes as pairs of hexadecimal digits, up to the slot's transmit window. The boot default is one frame. |
 | `ax25 read [channel]` | Consumes up to 60 received bytes as `more=0 data=HEX` or `more=1 data=HEX`. Repeat while `more=1`. Unread data remain available after release until the next setup on the channel or local address configuration. Returns `empty` when no frame is waiting. |
 | `get ax25.data [channel]` | Shows modulo-8 V(S), V(A) and V(R), pending data, peer busy state and data counters. |
+| `get ax25.txpool` | Shows total use and capacity of the dedicated AX.25 TX pool, followed by use and capacity of the quota shared beyond each segment's guaranteed entry. |
 
 The optional channel is 1–4 and defaults to 1. In WA8DED, `Y` reports
 the four supported channels. `L` reports accepted unsent and transmitted
 unacknowledged I-frame counts for the selected link.
+When the transmit window or its available pool quota is full, a WA8DED
+data write reports `TNC BUSY - LINE IGNORED`. The host can retry that write.
 The first WA8DED `D` waits for accepted host data to be acknowledged
 before it sends DISC. A second `D` while waiting forces the disconnect.
 Unread receive data remain available through `G` after local or remote DISC.

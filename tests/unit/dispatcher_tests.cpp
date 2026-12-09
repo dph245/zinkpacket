@@ -794,6 +794,7 @@ namespace {
 using State = Ax25Link::State;
 
 struct Ax25TestNode : test_support::Fixture {
+	Ax25TxPool txPool;
 	Ax25Link link;
 	Ax25TestNode(unsigned id, ax25_address address);
 };
@@ -814,7 +815,7 @@ template<unsigned I> bool cancel(uint8_t, bool queuedOnly) {
 template<unsigned I> void receive(const ax25_frame &frame) { nodes[I]->link.receive(frame, nodes[I]->clock.now); }
 
 Ax25TestNode::Ax25TestNode(unsigned id, ax25_address address)
-	: link(id ? enqueue<1> : enqueue<0>, id ? cancel<1> : cancel<0>)
+	: link(txPool, id ? enqueue<1> : enqueue<0>, id ? cancel<1> : cancel<0>)
 {
 	nodes[id] = this;
 	dispatcher.window = 3600000;

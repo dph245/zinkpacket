@@ -123,6 +123,7 @@ void Wa8dedHost::observeLink(unsigned slot)
 		switch (link.result()) {
 		case Result::Refused: text = "BUSY fm"; break;
 		case Result::TxFailed:
+		case Result::Reset:
 		case Result::Timeout: text = "LINK FAILURE with"; break;
 		default: text = "DISCONNECTED fm"; break;
 		}

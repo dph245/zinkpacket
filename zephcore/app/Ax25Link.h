@@ -1,13 +1,12 @@
 /* SPDX-License-Identifier: MIT */
 #pragma once
 
-#include <zephpacket/ax25.h>
-#include <mesh/MeshCore.h>
+#include "Ax25TxPool.h"
 
 class Ax25Link {
 public:
 	enum class State { Down, Connecting, Up, Disconnecting, Accepting, Releasing };
-	enum class Result { None, Connected, Released, Refused, Timeout, TxFailed };
+	enum class Result { None, Connected, Released, Refused, Timeout, TxFailed, Reset };
 	static constexpr uint32_t T1Ms = 10000;
 	static constexpr uint32_t T2Ms = 1000;
 	static constexpr uint32_t DefaultT3Ms = 180000;
@@ -19,7 +18,11 @@ public:
 	// Tracked frames receive one terminal transmit result for their slot.
 	using Send = bool (*)(uint8_t, const ax25_frame &, bool, uint32_t);
 	using Cancel = bool (*)(uint8_t, bool);
-	Ax25Link(Send send, Cancel cancel, uint8_t slot = 0) : send(send), cancel(cancel), slot(slot) {}
+	Ax25Link(Ax25TxPool &pool, Send send, Cancel cancel, uint8_t slot = 0)
+		: pool(pool), send(send), cancel(cancel), slot(slot) {}
+	~Ax25Link() { releaseData(txCount); }
+	Ax25Link(const Ax25Link &) = delete;
+	Ax25Link &operator=(const Ax25Link &) = delete;
 
 	bool configure(const ax25_address &address);
 	bool connect(const ax25_address &address);
@@ -96,6 +99,7 @@ private:
 	void continueData(uint32_t now);
 	bool queuePoll();
 	void acknowledge(uint8_t nr, uint32_t now);
+	void releaseData(unsigned count);
 	void receiveInformation(const ax25_frame &frame, uint32_t now);
 	void receiveSupervisory(const ax25_control &control, bool command, uint32_t now);
 	void scheduleReply(ax25_frame_type type, bool final, uint32_t now);
@@ -103,6 +107,7 @@ private:
 	void cancelQueued();
 	void finish(State state, Result result);
 
+	Ax25TxPool &pool;
 	Send send;
 	Cancel cancel;
 	uint8_t slot;
@@ -129,11 +134,7 @@ private:
 	bool answerFinal = false, waitingForAnswerDone = false;
 	bool setupTimedOut = false, releaseAfterFailure = false, drainBeforeDisconnect = false;
 	uint32_t sentData = 0, repeatedData = 0, receivedData = 0, duplicateData = 0;
-	struct Information {
-		uint8_t bytes[MAX_PACKET_PAYLOAD - AX25_MIN_FRAME_SIZE];
-		uint8_t pidLength, length;
-	};
-	Information txWindow[MaxWindow];
+	uint8_t txWindow[MaxWindow];
 	uint8_t rxData[MaxInfo], rxPid[2];
 	uint8_t rxLength = 0, rxPidLength = 0, rxOffset = 0;
 	bool rxAvailable = false;
@@ -142,8 +143,9 @@ private:
 // The mesh thread owns the bank and all four independent links.
 class Ax25Links {
 public:
-	Ax25Links(Ax25Link::Send send, Ax25Link::Cancel cancel)
-		: links{{send, cancel, 0}, {send, cancel, 1}, {send, cancel, 2}, {send, cancel, 3}} {}
+	Ax25Links(Ax25TxPool &pool, Ax25Link::Send send, Ax25Link::Cancel cancel)
+		: links{{pool, send, cancel, 0}, {pool, send, cancel, 1},
+			{pool, send, cancel, 2}, {pool, send, cancel, 3}} {}
 
 	Ax25Link &operator[](unsigned slot) { return links[slot]; }
 	const ax25_address &localAddress() const { return links[0].localAddress(); }
