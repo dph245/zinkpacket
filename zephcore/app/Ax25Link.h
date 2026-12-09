@@ -2,6 +2,7 @@
 #pragma once
 
 #include <zephpacket/ax25.h>
+#include <mesh/MeshCore.h>
 
 class Ax25Link {
 public:
@@ -13,6 +14,7 @@ public:
 	static constexpr unsigned N2 = 2;
 	static constexpr uint32_t SetupRetryWindowMs = (N2 + 1) * T1Ms;
 	static constexpr size_t MaxInfo = AX25_MAX_FRAME_SIZE - AX25_MIN_FRAME_SIZE - 1;
+	static constexpr uint8_t MaxWindow = 7;
 
 	// Tracked frames receive one terminal transmit result for their slot.
 	using Send = bool (*)(uint8_t, const ax25_frame &, bool, uint32_t);
@@ -40,10 +42,14 @@ public:
 	uint32_t remaining(uint32_t now) const;
 	uint32_t nextWake(uint32_t now, uint32_t t3Interval = DefaultT3Ms) const;
 	static constexpr uint32_t NoWake = UINT32_MAX;
-	bool dataPending() const { return txPidLength != 0; }
+	unsigned txBuffered() const { return txCount; }
+	unsigned txOutstanding() const { return (vs - va) & 7; }
+	bool dataPending() const { return txCount != 0; }
 	bool canSendData() const {
-		return current == State::Up && !drainBeforeDisconnect && !waitingForTx() && !pollOutstanding && !dataPending();
+		return current == State::Up && !drainBeforeDisconnect && !pollOutstanding && txCount < maxFrame();
 	}
+	uint8_t maxFrame() const { return windowOverride ? windowOverride : defaultWindow; }
+	void setMaxFrame(uint8_t window, uint32_t now = 0);
 	bool hasRxData() const { return rxAvailable; }
 	unsigned dataRetries() const { return recoveryCount; }
 	bool peerIsBusy() const { return peerBusy; }
@@ -62,6 +68,7 @@ public:
 private:
 	friend class Ax25Links;
 	friend class Ax25Digi;
+	friend class Ax25Digis;
 	enum class ReceiveMode { Endpoint, Held, Forward };
 	enum class Tx { None, Control, Data, Poll, Answer };
 	struct Route {
@@ -85,8 +92,10 @@ private:
 	void setReceiveMode(ReceiveMode mode, uint32_t now);
 	void releaseReceive(uint32_t now);
 	bool queueData();
+	bool startData();
+	void continueData(uint32_t now);
 	bool queuePoll();
-	void acknowledge(uint8_t nr);
+	void acknowledge(uint8_t nr, uint32_t now);
 	void receiveInformation(const ax25_frame &frame, uint32_t now);
 	void receiveSupervisory(const ax25_control &control, bool command, uint32_t now);
 	void scheduleReply(ax25_frame_type type, bool final, uint32_t now);
@@ -104,9 +113,13 @@ private:
 	unsigned sentAttempts = 0;
 	uint32_t t1Started = 0, t3Started = 0;
 	Tx queued = Tx::None;
-	bool t1Running = false;
+	bool t1Running = false, t1Deferred = false;
 	uint8_t vs = 0, va = 0, vr = 0;
+	uint8_t txHead = 0, txCount = 0, replay = 0, queuedSequence = 0;
+	uint8_t defaultWindow = 1, windowOverride = 0;
 	uint8_t recoveryCount = 0;
+	bool dataAdmissionPending = false;
+	uint32_t dataAdmissionStarted = 0, dataAdmissionAttempted = 0;
 	bool pollOutstanding = false, peerBusy = false, localBusy = false, rejectSent = false;
 	bool receivedInSequence = false;
 	ReceiveMode receiveMode = ReceiveMode::Endpoint;
@@ -116,9 +129,13 @@ private:
 	bool answerFinal = false, waitingForAnswerDone = false;
 	bool setupTimedOut = false, releaseAfterFailure = false, drainBeforeDisconnect = false;
 	uint32_t sentData = 0, repeatedData = 0, receivedData = 0, duplicateData = 0;
-	uint8_t txData[MaxInfo], rxData[MaxInfo];
-	uint8_t txPid[2], rxPid[2];
-	uint8_t txLength = 0, txPidLength = 0, rxLength = 0, rxPidLength = 0, rxOffset = 0;
+	struct Information {
+		uint8_t bytes[MAX_PACKET_PAYLOAD - AX25_MIN_FRAME_SIZE];
+		uint8_t pidLength, length;
+	};
+	Information txWindow[MaxWindow];
+	uint8_t rxData[MaxInfo], rxPid[2];
+	uint8_t rxLength = 0, rxPidLength = 0, rxOffset = 0;
 	bool rxAvailable = false;
 };
 
@@ -139,6 +156,8 @@ public:
 	uint32_t nextWake(uint32_t now) const;
 	void setT3Interval(uint32_t ms) { t3Interval = ms; }
 	uint32_t getT3Interval() const { return t3Interval; }
+	uint8_t defaultMaxFrame() const { return links[0].defaultWindow; }
+	void setDefaultMaxFrame(uint8_t window);
 
 private:
 	Ax25Link links[AX25_LINK_CONTEXTS];

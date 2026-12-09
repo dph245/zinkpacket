@@ -14,7 +14,7 @@ its remote callsign and SSID. It still validates its own VIA route. A new
 incoming SABM uses the first free slot. A station at capacity replies with
 DM without allocating another link context.
 
-Each slot holds one I frame per direction, its own sequence numbers,
+Each slot holds its own I-frame transmit window, one receive mailbox, sequence numbers,
 flow control and T1/T2 state. The Dispatcher tracks a packet and a
 completion callback per slot. CAD, the transmit pool and airtime
 accounting remain shared. The mesh event timer is armed to the earliest

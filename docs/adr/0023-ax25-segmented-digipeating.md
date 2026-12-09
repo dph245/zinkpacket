@@ -108,3 +108,11 @@ The existing `ax25.digi.idle` command sets that interval in seconds or
 turns off idle enquiries. The boot default is ten minutes. A valid Final
 keeps the responding segment up. A terminal failure sends the pair
 through the existing release path for both segments.
+
+## Sprint 24 amendment
+
+`ax25.digi.maxframe` sets the transmit window to 1–7 while all pairs are
+down. Each segment acknowledges, buffers and retransmits independently.
+The receive mailbox stays bounded to one frame per segment and advertises
+RNR while that frame is waiting for space in the egress window.
+[ADR 0018](0018-ax25-data-window.md)

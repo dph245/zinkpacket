@@ -245,7 +245,7 @@ uint32_t Ax25Digi::nextWake(uint32_t now, uint32_t t3Interval) const
 
 unsigned Ax25Digi::buffered() const
 {
-	return upstream.hasRxData() + upstream.dataPending() + downstream.hasRxData() + downstream.dataPending();
+	return upstream.hasRxData() + upstream.txBuffered() + downstream.hasRxData() + downstream.txBuffered();
 }
 
 bool Ax25Digis::receive(const ax25_frame &frame, const ax25_address &digi, bool extended, uint32_t now)
@@ -346,4 +346,12 @@ unsigned Ax25Digis::buffered() const
 	unsigned count = 0;
 	for (const auto &pair : pairs) count += pair.buffered();
 	return count;
+}
+
+void Ax25Digis::setMaxFrame(uint8_t window)
+{
+	if (!window || window > Ax25Link::MaxWindow) return;
+	for (auto &pair : pairs) {
+		pair.upstream.defaultWindow = pair.downstream.defaultWindow = window;
+	}
 }

@@ -291,7 +291,7 @@ available for other traffic. Each pair sends a local upstream UA and
 starts downstream setup after that UA transmits. Each segment retains
 the two original endpoint callsigns and emits the full directed VIA list with H
 marked through this relay. Each direction uses the input segment's
-receive mailbox and the output segment's outstanding I-frame buffer.
+receive mailbox and the output segment's I-frame window.
 The input segment acknowledges at mailbox admission. A full mailbox
 advertises RNR. Moving the frame to the output buffer frees the mailbox
 and resumes the input segment with RR. PID and payload bytes are
@@ -322,9 +322,11 @@ only fully marked frames and uses the reversed path for replies. Transparent KIS
 The local CLI can hand ownership to the firmware at an idle AX.25 TX
 boundary. Its SABM and DISC share the existing dispatcher queue.
 Only the tracked command's successful radio completion arms T1.
-The [data path](ZINKPACKET_SPRINT_9.md) adds one outstanding I frame with
-modulo-8 sequence numbers, RR/RNR/REJ, and a one-frame receive mailbox
-per link. Up to four statically allocated link contexts share one local
+The [data path](ZINKPACKET_SPRINT_24.md) uses modulo-8 sequence numbers,
+an independent transmit window of one to seven I frames and a one-frame
+receive mailbox per link. RR, RNR, REJ and I frames acknowledge a valid prefix
+of transmitted frames. REJ and a ready response to a T1 enquiry resume
+with the first unacknowledged I frame. Up to four statically allocated link contexts share one local
 callsign. Each link has its own timers and TX result slot. The existing
 one-shot event wakes the mesh thread at the earliest link deadline.
 [ADR 0022](adr/0022-ax25-link-contexts.md).
@@ -348,8 +350,10 @@ through the existing DISC path.
 The [WA8DED adapter](ZINKPACKET_SPRINT_10.md) can take over the Heltec
 BLE profile's AX.25 UART at an idle boundary. The adapter parses host
 requests on the mesh thread and maps the four link contexts to channels 1–4.
-WA8DED `O` accepts the host's MAXFRAME ceiling and reports the supported
-window of one outstanding I frame per link.
+WA8DED `O` reads or sets MAXFRAME per channel. Channel 0 supplies the
+default after release. Boot starts at one. Intelligent relay segments
+use the window configured by `ax25.digi.maxframe` and each maintains its
+own frame queue, acknowledgement state, peer busy state and timer.
 WA8DED `@T3` configures endpoint T3 in units of 10 ms. The two
 segments of an intelligent relay use the interval from
 `ax25.digi.idle` with independent timestamps.

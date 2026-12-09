@@ -69,6 +69,8 @@ public:
 	unsigned buffered() const;
 	void setT3Interval(uint32_t ms) { t3Interval = ms; }
 	uint32_t getT3Interval() const { return t3Interval; }
+	uint8_t maxFrame() const { return pairs[0].upstream.defaultWindow; }
+	void setMaxFrame(uint8_t window);
 	const Ax25Digi &operator[](unsigned slot) const { return pairs[slot]; }
 
 private:

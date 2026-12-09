@@ -394,6 +394,38 @@ struct DigiBankFixture {
 DigiBankFixture *DigiBankFixture::current;
 }
 
+TEST(ax25_digi_window, "UNIT-AX25-SEGMENT-019", "MAXFRAME two buffers one direction independently of traffic and acknowledgements in reverse") {
+	DigiBankFixture f;
+	f.bank.setMaxFrame(2);
+	f.connect(0, 2, 0);
+	const auto &pair = f.bank[0];
+	CHECK(pair.up().maxFrame() == 2 && pair.down().maxFrame() == 2);
+	for (uint8_t sequence = 0; sequence < 3; ++sequence) {
+		auto frame = incoming(AX25_I, true, true, false);
+		frame.control.send_sequence = sequence;
+		CHECK(f.bank.receive(frame, relay, false, 5 + sequence));
+	}
+	CHECK(pair.down().txBuffered() == 2 && pair.up().hasRxData());
+	f.bank.txComplete(1, true, 10);
+	f.bank.txComplete(1, true, 11);
+	CHECK(pair.down().txOutstanding() == 2 && f.bank.buffered() == 3);
+	CHECK(f.bank.receive(incoming(AX25_I, false, true, false), relay, false, 12));
+	f.bank.txComplete(0, true, 13);
+	CHECK(pair.up().txOutstanding() == 1 && pair.down().txOutstanding() == 2);
+	auto ack = incoming(AX25_RR, true, false, false);
+	ack.control.receive_sequence = 1;
+	CHECK(f.bank.receive(ack, relay, false, 14));
+	CHECK(pair.up().txOutstanding() == 0 && pair.down().txOutstanding() == 2);
+	ack = incoming(AX25_RR, false, false, false);
+	ack.control.receive_sequence = 2;
+	CHECK(f.bank.receive(ack, relay, false, 15));
+	CHECK(!pair.up().hasRxData() && pair.down().txBuffered() == 1);
+	f.bank.txComplete(1, true, 16);
+	ack.control.receive_sequence = 3;
+	CHECK(f.bank.receive(ack, relay, false, 17));
+	CHECK(f.bank.buffered() == 0);
+}
+
 TEST(ax25_digi_bank_capacity, "UNIT-AX25-SEGMENT-008", "Four route pairs isolate SABM repeats and refuse a fifth on the reverse path") {
 	DigiBankFixture f;
 	f.receive(AX25_SABM, 2, true, true, 1);

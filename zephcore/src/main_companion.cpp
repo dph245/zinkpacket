@@ -1163,6 +1163,23 @@ static bool ax25_link_cli(const char *line, char *reply)
 		else strcpy(reply, "> off");
 		return true;
 	}
+	if (strcmp(line, "get ax25.digi.maxframe") == 0) {
+		snprintf(reply, CLI_REPLY_SIZE, "> %u", unsigned(ax25_digi.maxFrame()));
+		return true;
+	}
+	constexpr char setDigiMaxFrame[] = "set ax25.digi.maxframe ";
+	if (strncmp(line, setDigiMaxFrame, sizeof(setDigiMaxFrame) - 1) == 0) {
+		const char *arg = line + sizeof(setDigiMaxFrame) - 1;
+		if (*arg < '1' || *arg > '7' || arg[1]) {
+			strcpy(reply, "Usage: set ax25.digi.maxframe 1-7");
+		} else if (ax25_digi.active()) {
+			strcpy(reply, "Error: AX25 relay links are active");
+		} else {
+			ax25_digi.setMaxFrame(*arg - '0');
+			strcpy(reply, "OK");
+		}
+		return true;
+	}
 	constexpr char setDigiIdle[] = "set ax25.digi.idle ";
 	if (strncmp(line, setDigiIdle, sizeof(setDigiIdle) - 1) == 0) {
 		const char *arg = line + sizeof(setDigiIdle) - 1;
