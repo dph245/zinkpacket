@@ -315,10 +315,12 @@ fwd add both allow type=grp_txt channel=#hamradio
 
 ---
 
-## Repeater Uplink (ZInkCore only; ESP32 + `CONFIG_ZEPHCORE_REPEATER_UPLINK`)
+## Standard ESP32 repeater with one MQTT broker
 
-These commands configure observer-style WiFi+MQTT packet reporting from repeater role.
-All `set uplink.*` changes are saved immediately and only applied after reboot.
+The `uplink.*` commands belong to the standard repeater profile with one MQTT broker
+(`CONFIG_ZEPHCORE_REPEATER_UPLINK=y`, hybrid mode disabled). The [Heltec V3 Hybrid
+Repeater](#heltec-v3-hybrid-repeater) uses `wifi.*`, `mqtt1.*` and `mqtt2.*` instead.
+All `set uplink.*` changes are saved immediately and applied after reboot.
 
 | Command | Description |
 |---------|-------------|
@@ -744,10 +746,26 @@ four radio parameters together, since they are one interop-critical set.
 
 ## Heltec V3 Hybrid Repeater
 
-The [Hybrid profile guide](HELTEC_V3_HYBRID.md) lists the MQTT settings for slots
-`mqtt1` and `mqtt2`, the shared Wi-Fi settings and `get mqtt.status`. These commands work
-over USB-UART and MeshCore Remote Admin after an admin login. The guide also describes the
-handoff from the repeater CLI to KISS or WA8DED using `set ax25.uart` and `start ax25`.
-USB-UART starts in the CLI at 115200 baud (8N1, no flow control). Close the AX.25 host and
-press RST or power-cycle the board to restore the CLI locally. Reset ends the UART handoff
-and preserves the saved node settings.
+The following commands work over USB-UART and over MeshCore Remote Admin after an admin
+login. Replace `N` with `1` or `2` to select the broker slot. Changes are saved immediately
+and apply after `reboot`.
+
+| Read | Write | Value |
+|---|---|---|
+| `get mqtt.status` | | Wi-Fi, both MQTT connections, per-slot queue drops and pending reboot |
+| `get wifi.ssid` | `set wifi.ssid <ssid>` | Shared Wi-Fi SSID |
+| `get wifi.pwd` | `set wifi.pwd <password>` | Shared Wi-Fi password. Read shows `(set)` or `(empty)` |
+| `get mqttN.preset` | `set mqttN.preset <custom\|none>` | Enable or disable the slot. Both slots start disabled |
+| `get mqttN.server` | `set mqttN.server <host>` | Broker hostname or IPv4 address |
+| `get mqttN.port` | `set mqttN.port <port>` | Broker port, 1–65535 |
+| `get mqttN.iata` | `set mqttN.iata <code>` | Three uppercase letters for the MQTT topic |
+| `get mqttN.tls` | `set mqttN.tls <on\|off>` | TLS mode |
+| `get mqttN.username` | `set mqttN.username <user>` | Optional broker username |
+| `get mqttN.password` | `set mqttN.password <password>` | Optional broker password. Read shows `(set)` or `(empty)` |
+| `get mqttN.raw` | `set mqttN.raw <on\|off>` | Additional raw packet stream |
+
+Use the [Hybrid profile guide](HELTEC_V3_HYBRID.md) for a two-broker configuration example.
+The UART starts in the CLI at 115200 baud (8N1, no flow control). Use `set ax25.uart` and
+`start ax25` locally to hand the port to KISS or WA8DED. Close the AX.25 host and press
+RST or power-cycle the board to restore the local CLI. Reset ends the handoff and
+preserves the saved node settings.
