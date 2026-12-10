@@ -744,8 +744,9 @@ four radio parameters together, since they are one interop-critical set.
 
 ## Heltec V3 Hybrid Repeater
 
-The [Hybrid profile guide](HELTEC_V3_HYBRID.md) lists the serial-only MQTT settings for slots
-`mqtt1` and `mqtt2`, the shared Wi-Fi settings and `get mqtt.status`. It also describes the
+The [Hybrid profile guide](HELTEC_V3_HYBRID.md) lists the MQTT settings for slots
+`mqtt1` and `mqtt2`, the shared Wi-Fi settings and `get mqtt.status`. These commands work
+over USB-UART and MeshCore Remote Admin after an admin login. The guide also describes the
 handoff from the repeater CLI to KISS or WA8DED using `set ax25.uart` and `start ax25`.
 USB-UART starts in the CLI at 115200 baud (8N1, no flow control). Close the AX.25 host and
 press RST or power-cycle the board to restore the CLI locally. Reset ends the UART handoff

@@ -260,6 +260,22 @@ TEST(hybrid_mqtt_broker_config, "UNIT-MQTT-002", "Hybrid broker settings isolate
     CHECK(std::string(prefs.brokers[1].password).empty());
 }
 
+TEST(hybrid_mqtt_remote_reply, "UNIT-MQTT-004", "Longest hybrid setting fits in a tagged remote CLI reply") {
+    HybridMqttPrefs prefs{};
+    const std::string host(sizeof(prefs.brokers[0].host) - 1, 'a');
+    const std::string command = "set mqtt1.server " + host;
+    CHECK(setHybridMqtt(prefs, command.c_str() + 4) == HybridMqttResult::Changed);
+
+    char reply[161] = "01|";
+    CHECK(describeHybridMqtt(prefs, "mqtt1.server", reply + 3, sizeof(reply) - 3));
+    CHECK(std::string(reply) == "01|> " + host);
+
+    char short_reply[] = "01|....!";
+    CHECK(describeHybridMqtt(prefs, "mqtt1.server", short_reply + 3, 4));
+    CHECK(std::string(short_reply) == "01|> a");
+    CHECK(short_reply[7] == '!');
+}
+
 TEST(hybrid_mqtt_raw, "UNIT-MQTT-003", "Observer raw JSON retains the exact MeshCore wire bytes") {
     char origin[32];
     meshcore_escape_name(origin, "Lab \"A\"" "\t");
