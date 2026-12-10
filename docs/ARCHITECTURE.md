@@ -993,7 +993,9 @@ Autonomous operation features:
 
 - **Heltec V3 Hybrid** (`CONFIG_ZEPHCORE_HYBRID_REPEATER`): The repeater and AX.25 host/digipeater
   use one dispatcher, radio packet pool, CAD gate and airtime budget. The main thread owns the UART
-  handoff and AX.25 timers. Two MQTT workers each own a broker session and a bounded queue. See the
+  handoff and AX.25 timers. UART starts in the existing repeater CLI on every boot. `start ax25`
+  transfers ownership until reset without writing a UART mode to prefs. Two MQTT workers each own a
+  broker session and a bounded queue. See the
   [profile guide](HELTEC_V3_HYBRID.md) for the topic contract and resource limits.
 
 ### 6.3.1 ForwarderMesh

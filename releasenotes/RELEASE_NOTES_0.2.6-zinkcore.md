@@ -30,5 +30,7 @@ images. The release also includes SHA-256 checksums for the attachments.
 
 The separate Heltec V3 Hybrid image adds two independent MQTT broker slots to a MeshCore
 repeater with AX.25 transparent and intelligent digipeating. The node reports packet and status
-messages on the OnAir-compatible observer topics. Its CP2102 port can be handed from the local CLI
-to KISS or WA8DED. See the [profile guide](../docs/HELTEC_V3_HYBRID.md).
+messages on the OnAir-compatible observer topics. The CP2102 port starts in the local CLI for
+MeshCore identity, radio, Wi-Fi and both brokers. `start ax25` hands the port to KISS or WA8DED.
+Press RST or power-cycle the board to restore the USB-UART CLI without a network connection.
+See the [profile guide](../docs/HELTEC_V3_HYBRID.md).
