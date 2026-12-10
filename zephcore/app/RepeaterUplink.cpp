@@ -31,32 +31,32 @@ bool RepeaterMesh::saveUplinkCreds()
 	return observer_creds_save(&_uplink_creds, _store->getBasePath());
 }
 
-bool RepeaterMesh::handleUplinkCommand(const char *command, char *reply)
+bool RepeaterMesh::handleUplinkCommand(const char *command, char *reply, size_t reply_size)
 {
 	if (memcmp(command, "get uplink.", 11) == 0) {
 		const char *key = command + 11;
 		if (strcmp(key, "enable") == 0) {
-			snprintf(reply, CLI_REPLY_SIZE, "> %s", isUplinkEnabled() ? "on" : "off");
+			snprintf(reply, reply_size, "> %s", isUplinkEnabled() ? "on" : "off");
 		} else if (strcmp(key, "wifi.ssid") == 0) {
-			snprintf(reply, CLI_REPLY_SIZE, "> %s", _uplink_creds.wifi_ssid[0] ? _uplink_creds.wifi_ssid : "(not set)");
+			snprintf(reply, reply_size, "> %s", _uplink_creds.wifi_ssid[0] ? _uplink_creds.wifi_ssid : "(not set)");
 		} else if (strcmp(key, "mqtt.host") == 0) {
-			snprintf(reply, CLI_REPLY_SIZE, "> %s", _uplink_creds.mqtt_host[0] ? _uplink_creds.mqtt_host : "(not set)");
+			snprintf(reply, reply_size, "> %s", _uplink_creds.mqtt_host[0] ? _uplink_creds.mqtt_host : "(not set)");
 		} else if (strcmp(key, "mqtt.port") == 0) {
-			snprintf(reply, CLI_REPLY_SIZE, "> %u", (unsigned)_uplink_creds.mqtt_port);
+			snprintf(reply, reply_size, "> %u", (unsigned)_uplink_creds.mqtt_port);
 		} else if (strcmp(key, "mqtt.tls") == 0) {
-			snprintf(reply, CLI_REPLY_SIZE, "> %u", (unsigned)_uplink_creds.mqtt_tls);
+			snprintf(reply, reply_size, "> %u", (unsigned)_uplink_creds.mqtt_tls);
 		} else if (strcmp(key, "mqtt.user") == 0) {
-			snprintf(reply, CLI_REPLY_SIZE, "> %s", _uplink_creds.mqtt_user[0] ? _uplink_creds.mqtt_user : "(not set)");
+			snprintf(reply, reply_size, "> %s", _uplink_creds.mqtt_user[0] ? _uplink_creds.mqtt_user : "(not set)");
 		} else if (strcmp(key, "mqtt.iata") == 0) {
-			snprintf(reply, CLI_REPLY_SIZE, "> %s", _uplink_creds.mqtt_iata[0] ? _uplink_creds.mqtt_iata : "(not set)");
+			snprintf(reply, reply_size, "> %s", _uplink_creds.mqtt_iata[0] ? _uplink_creds.mqtt_iata : "(not set)");
 		} else if (strcmp(key, "status") == 0) {
-			snprintf(reply, CLI_REPLY_SIZE, "> enabled=%s wifi=%s mqtt=%s reboot_required=%s",
+			snprintf(reply, reply_size, "> enabled=%s wifi=%s mqtt=%s reboot_required=%s",
 				 isUplinkEnabled() ? "yes" : "no",
 				 zc_wifi_station_is_connected() ? "up" : "down",
 				 mqtt_publisher_is_connected() ? "up" : "down",
 				 _uplink_reboot_required ? "yes" : "no");
 		} else {
-			snprintf(reply, CLI_REPLY_SIZE, "unknown config: uplink.%s", key);
+			snprintf(reply, reply_size, "unknown config: uplink.%s", key);
 		}
 		return true;
 	}
@@ -102,7 +102,7 @@ bool RepeaterMesh::handleUplinkCommand(const char *command, char *reply)
 		} else if (key_len == 9 && memcmp(cfg, "mqtt.iata", 9) == 0) {
 			StrHelper::strncpy(_uplink_creds.mqtt_iata, val, sizeof(_uplink_creds.mqtt_iata));
 		} else {
-			snprintf(reply, CLI_REPLY_SIZE, "unknown config: uplink.%.*s", key_len, cfg);
+			snprintf(reply, reply_size, "unknown config: uplink.%.*s", key_len, cfg);
 			return true;
 		}
 
@@ -151,10 +151,10 @@ bool RepeaterMesh::isUplinkEnabled() const
 	return mqtt_publisher_slot_connected(0) || mqtt_publisher_slot_connected(1);
 }
 
-bool RepeaterMesh::handleUplinkCommand(const char *command, char *reply)
+bool RepeaterMesh::handleUplinkCommand(const char *command, char *reply, size_t reply_size)
 {
 	if (strcmp(command, "get mqtt.status") == 0) {
-		snprintf(reply, CLI_REPLY_SIZE, "> wifi=%s slot1=%s drops1=%u slot2=%s drops2=%u reboot=%s",
+		snprintf(reply, reply_size, "> wifi=%s slot1=%s drops1=%u slot2=%s drops2=%u reboot=%s",
 			 zc_wifi_station_is_connected() ? "up" : "down",
 			 mqtt_publisher_slot_connected(0) ? "up" : "down",
 			 mqtt_publisher_slot_dropped(0),
@@ -166,7 +166,7 @@ bool RepeaterMesh::handleUplinkCommand(const char *command, char *reply)
 	const bool get = strncmp(command, "get ", 4) == 0;
 	if (!get && strncmp(command, "set ", 4) != 0) return false;
 	const char *key = command + 4;
-	if (get) return describeHybridMqtt(_prefs.hybrid_mqtt, key, reply, CLI_REPLY_SIZE);
+	if (get) return describeHybridMqtt(_prefs.hybrid_mqtt, key, reply, reply_size);
 	auto candidate = _prefs;
 	const auto result = setHybridMqtt(candidate.hybrid_mqtt, key);
 	if (result == HybridMqttResult::Unknown) return false;

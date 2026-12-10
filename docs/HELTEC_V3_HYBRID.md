@@ -22,7 +22,7 @@ python3 -m esptool --chip esp32s3 --port /dev/ttyUSB0 write-flash \
 
 ## MQTT
 
-Beide Slots sind initial aus. Ein WLAN versorgt beide Slots. Konfiguration und Zugangsdaten liegen in den Repeater-Einstellungen auf LittleFS und werden nach `reboot` übernommen. Die CLI gibt Passwörter nur als „gesetzt“ oder „leer“ aus.
+Beide Slots sind initial aus. Ein WLAN versorgt beide Slots. Die folgenden Befehle funktionieren über USB-UART und nach einem Admin-Login auch über MeshCore Remote Admin. Der Fernzugriff bleibt während der UART-Nutzung durch KISS oder WA8DED verfügbar. Konfiguration und Zugangsdaten liegen in den Repeater-Einstellungen auf LittleFS und werden nach `reboot` übernommen. Die CLI gibt Passwörter nur als „gesetzt“ oder „leer“ aus.
 
 ```text
 set wifi.ssid <SSID>

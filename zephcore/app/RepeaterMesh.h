@@ -286,7 +286,7 @@ protected:
 
 #if IS_ENABLED(CONFIG_ZEPHCORE_REPEATER_UPLINK)
   // ZEPHCORE: MQTT uplink (app/RepeaterUplink.cpp).
-  bool handleUplinkCommand(const char *command, char *reply);
+  bool handleUplinkCommand(const char *command, char *reply, size_t reply_size);
 #if IS_ENABLED(CONFIG_ZEPHCORE_HYBRID_REPEATER)
   bool isUplinkEnabled() const;
   void startHybridBrokers(void (*connect_cb)());
