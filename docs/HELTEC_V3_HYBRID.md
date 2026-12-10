@@ -13,7 +13,12 @@ python3 -m esptool --chip esp32s3 --port /dev/ttyUSB0 write-flash \
   0x0 zinkpacket-0.2.6-heltec-v3-hybrid-merged.bin
 ```
 
-Der CP2102 stellt nach jedem Neustart die lokale Repeater-CLI bereit. Terminal auf **115200 Baud, 8N1** und bei Bedarf auf lokales Echo stellen. `ver` meldet die Profilversion. Die vorhandenen Befehle `set radio …`, `set radio.txband …`, `set repeat on|off` und die Advert-Intervalle gelten weiter. `set repeat off` schaltet die MeshCore-Weiterleitung ab. Das Repeater-Profil kann nach dem Start einen Advert aussenden. Für vollständig passiven MeshCore-Empfang steht das Observer-Profil bereit.
+## Erstkonfiguration über USB-UART
+
+1. Nach dem Flashen den CP2102-Port im Terminal öffnen. Unter Linux lässt er sich über `/dev/serial/by-id/` oder `/dev/serial/by-path/` finden. **115200 Baud, 8N1, keine Flusssteuerung**, Zeilenende CR oder LF. `ver` prüft die Verbindung und zeigt `+hybrid` in der Version. Befehle einzeln senden und die jeweilige Antwort abwarten. Die Firmware gibt getippte Zeichen nicht zurück. Für Zugangsdaten und private Schlüssel das lokale Echo und die Terminalaufzeichnung ausschalten.
+2. `get public.key` zeigt die beim ersten Start erzeugte MeshCore-Identität. Mit `set name <Knotenname>` und `password <Admin-Passwort>` den Knoten einrichten. Der bestehende `password`-Befehl zeigt das Admin-Passwort in der Antwort an. Wer eine bestehende Identität übernimmt, kann sie mit `set prv.key <128 Hexzeichen>` importieren. Nach `reboot` muss `get public.key` den erwarteten öffentlichen Schlüssel zeigen.
+3. `set radio <MHz>,<kHz>,<SF>,<CR>` und `set tx <dBm>` setzen die Funkparameter. Bei Bedarf `set radio.txband <untere_Hz> <obere_Hz> <Promille>` setzen. Nach `reboot` mit `get radio`, `get tx` und `get radio.txband` kontrollieren. `set repeat off` schaltet die MeshCore-Weiterleitung ab. Das Repeater-Profil kann nach dem Start einen Advert aussenden. Für vollständig passiven MeshCore-Empfang steht das Observer-Profil bereit.
+4. WLAN und beide MQTT-Slots wie unten einrichten. Funkprofil, importierter Schlüssel und MQTT-Konfiguration können mit demselben `reboot` übernommen werden. Nach `OK - rebooting` das Startbanner `=== ZInkCore Hybrid Repeater ===` abwarten. `get mqtt.status` zeigt den Verbindungszustand für WLAN und beide Broker. Erst danach den UART an KISS oder WA8DED übergeben.
 
 ## MQTT
 
@@ -29,11 +34,18 @@ set mqtt1.tls on
 set mqtt1.username <Benutzer>
 set mqtt1.password <Passwort>
 set mqtt1.preset custom
+set mqtt2.server <Zweiter-Hostname-oder-IPv4>
+set mqtt2.port 8883
+set mqtt2.iata CGN
+set mqtt2.tls on
+set mqtt2.username <Benutzer>
+set mqtt2.password <Passwort>
+set mqtt2.preset custom
 reboot
 get mqtt.status
 ```
 
-Slot 2 hat dieselben Befehle mit `mqtt2.`. `preset none` deaktiviert den Slot, seine Einstellungen bleiben gespeichert. Die IATA-Kennung besteht aus drei Großbuchstaben. `set mqttN.raw on` aktiviert zusätzlich den RAW-Strom dieses Slots. Ein leerer Wert löscht Benutzer oder Passwort. Für TCP ohne TLS sind `tls off` und in der Regel Port 1883 einzustellen. TLS nutzt die Verschlüsselung des bestehenden ZephCore-Uplinks mit deaktivierter Serverzertifikatsprüfung. Das Profil unterstützt eigene Broker mit MQTT über TCP oder TLS und optionaler Benutzer/Passwort-Anmeldung. WebSockets, JWT-Anmeldung und die öffentlichen Gessaman-Broker-Presets gehören nicht zum Profil.
+`preset none` deaktiviert den jeweiligen Slot, seine Einstellungen bleiben gespeichert. Die IATA-Kennung besteht aus drei Großbuchstaben. `set mqttN.raw on` aktiviert zusätzlich den RAW-Strom dieses Slots. Ein leerer Wert löscht Benutzer oder Passwort. Für TCP ohne TLS sind `tls off` und in der Regel Port 1883 einzustellen. TLS nutzt die Verschlüsselung des bestehenden ZephCore-Uplinks mit deaktivierter Serverzertifikatsprüfung. Das Profil unterstützt eigene Broker mit MQTT über TCP oder TLS und optionaler Benutzer/Passwort-Anmeldung. WebSockets, JWT-Anmeldung und die öffentlichen Gessaman-Broker-Presets gehören nicht zum Profil.
 
 | Topic | Inhalt |
 | --- | --- |
@@ -49,7 +61,9 @@ Funktionale Referenz ist MeshCore-Gessaman `2cd3241288b90f2b5a0a93c187aa7a0759b4
 
 `set ax25.digi CALL[-SSID]` aktiviert Digipeating für die eigene Via-Adresse. `set ax25.digi off` schaltet es ab. Transparentes Digipeating ist die Voreinstellung. `set ax25.digi.mode intelligent` aktiviert segmentierte Modulo-8-Verbindungen. Digipeater-Adresse und Modus werden gespeichert. Das Profil bietet bis zu vier segmentierte Paare, vier lokale WA8DED-Kanäle und einen gemeinsamen AX.25-TX-Pool mit 24 Einträgen. Der Digi-Betrieb läuft auch bei aktiver Konfigurations-CLI.
 
-Für den Hostbetrieb `set ax25.uart kiss` oder `set ax25.uart wa8ded` wählen. Danach `start ax25` senden und die Bestätigung abwarten. Der CP2102 gehört ab dann dem ausgewählten Hostprotokoll. Zum Moduswechsel oder zur lokalen Verwaltung den Heltec neu starten. WLAN, MQTT und beide Funkprotokolle laufen während der UART-Übergabe weiter. MeshCore-Remote-Admin bleibt auch im Hostmodus nutzbar.
+Für den Hostbetrieb `set ax25.uart kiss` oder `set ax25.uart wa8ded` wählen. Danach `start ax25` senden und `OK - AX25 host active` abwarten. Das Terminal schließen und den AX.25-Host mit demselben Port verbinden. WLAN, MQTT und beide Funkprotokolle laufen während der UART-Übergabe weiter. MeshCore-Remote-Admin bleibt auch im Hostmodus nutzbar.
+
+**Lokal zurück zur CLI.** Hostprogramm schließen, am Heltec **RST** drücken oder die Versorgung kurz trennen. Den BOOT-/PRG-Taster beim Einschalten loslassen. Den CP2102-Port wieder im Terminal öffnen und `ver` senden. Nach jedem Reset gehört der UART der CLI. Die Übergabe und die Auswahl des Hostprotokolls gelten bis zum Reset. MeshCore-, Funk-, WLAN- und Broker-Einstellungen bleiben im Flash erhalten. Die Rückkehr funktioniert auch bei ausgefallenem WLAN und ohne MeshCore-Gegenstelle.
 
 - **KISS** verwendet Port 0 und Datenrahmen. `ax25.local` muss für die Übergabe an KISS auf `off` stehen. Der Host verwaltet die lokalen AX.25-Verbindungen.
 - **WA8DED** nimmt nach der Übergabe `JHOST1` entgegen. Der Host setzt seine lokale AX.25-Adresse mit `I`. Alternativ lässt sich vor der Übergabe `set ax25.local CALL[-SSID]` setzen.
@@ -62,11 +76,21 @@ west build -b heltec_wifi_lora32_v3/esp32s3/procpu zephcore --sysbuild --pristin
   "-Dmcuboot_EXTRA_CONF_FILE=$PWD/zephcore/sysbuild/mcuboot.conf;$PWD/zephcore/sysbuild/mcuboot-quiet.conf"
 ```
 
+Für die Abnahme der Erstkonfiguration ein Testgerät mit bekanntem Ausgangsstand verwenden. Mit `python3 -m esptool --chip esp32s3 --port <Port> erase-flash` vollständig löschen und anschließend nur das gemergte Release-Image bei `0x0` schreiben. Beim ersten Start `ver`, den erzeugten öffentlichen Schlüssel und die inaktiven Broker abfragen. Die Einstellungen ausschließlich per CLI eingeben und nach dem Neustart zurücklesen. Anschließend beide Hostmodi aufrufen und nach jedem Übergang mit einem Hardware-Reset zur CLI zurückkehren. Die Wiederkehr bei abgeschaltetem Test-WLAN kontrollieren.
+
 Für die Hardwareabnahme unter definierten Funkparametern beide Broker verbinden, einen Broker trennen und die durchgehende Lieferung am zweiten prüfen. Gleichzeitig MeshCore-Floods und AX.25-Folgen für beide Digi-Modi einspeisen. KISS und WA8DED in getrennten Durchläufen prüfen. CAD, TX-Reihenfolge, AX.25-Wiederholungen und gemeinsame Airtime anhand der Funkaufzeichnung vergleichen. Für Stack- und Kernel-Heap-Wasserstände einen Diagnosebuild mit `CONFIG_ZEPHCORE_MEM_STATS=y` verwenden. Die LittleFS- und Funkparameter vor der Abnahme aus dem tatsächlichen Gerät auslesen.
 
-## Build- und Prüfnachweis vom 9. Dezember 2026
+## Paket zur Erstkonfiguration vom 9. Dezember 2026
 
-Quellbasis `b2fa1b6c2905e23103627d972d9fd092234ee379` plus `source.patch` aus dem Paket. Zephyr `add26c03d61f469481fefca6256da82a3aff831a`, Zephyr SDK 1.0.1. OnAir `dc3a5eb10148600b6fa1bb66f28544b8068247d4` verarbeitete beide Paket- und Statuspfade im lokalen Ingest-Test. Das gemergte Image umfasst 1.022.348 Byte. ESP-Boot-Hash und MCUboot-App-Hash wurden geprüft. Das App-Image ist bei `0x10000` bytegleich enthalten.
+Firmware-Quellstand `c79088df5222ce5d7bb6cf6a899e440ef4b55ac2`. Die im Paket enthaltene `source.patch` ergänzt die Dokumentation zu diesem Stand. Der Pristine-Sysbuild für `heltec_wifi_lora32_v3/esp32s3/procpu` mit Zephyr `add26c03d61f469481fefca6256da82a3aff831a` und Zephyr SDK 1.0.1 lieferte das bytegleiche Hybrid-Image mit SHA-256 `6759ff41d21624189c5617fda53ecc5a8f1e13e65b4db7826a3205eab87a3d20`. ESP-Boot-Hash und MCUboot-App-Hash wurden geprüft. Die Anwendung im Paket liegt ab `0x10000`. Jeweils 361 Hosttests bestanden regulär und unter ASan/UBSan mit deaktivierter Lecksuche.
+
+Am Heltec V3 wurden alle 8 MiB vollständig gelöscht und vor dem Flashen gegen `0xff` verifiziert. Beim ersten Start mit dem Release-Image antwortete die CLI über den CP2102, erzeugte eine MeshCore-Identität und meldete beide Broker als deaktiviert. Identitätsimport, Knotenname, Funkparameter, WLAN und beide Broker wurden über diese CLI eingerichtet und nach `reboot` zurückgelesen. Nach der KISS-Übergabe antwortete der UART nicht mehr auf `ver`. Im WA8DED-Modus beantwortete das Gerät einen Host-Poll mit `00 00`. Nach beiden Übergaben stellte ein Hardware-Reset bei ausgeschaltetem WLAN die CLI wieder her. Die Abnahme des Rückwegs lief ohne MeshCore-Gegenstelle.
+
+Beide lokalen Testbroker erhielten den MQTT-Status mit dem importierten öffentlichen Schlüssel. Slot 1 nutzte TLS, Slot 2 MQTT über TCP. In einem separaten Lauf mit TLS für beide Slots war nur die Verbindung zu Slot 1 nachweisbar. Die Ursache blieb offen.
+
+## Build und frühere Funkabnahme vom 9. Dezember 2026
+
+Quellbasis des früheren Pakets `b2fa1b6c2905e23103627d972d9fd092234ee379` plus dessen `source.patch`. Zephyr `add26c03d61f469481fefca6256da82a3aff831a`, Zephyr SDK 1.0.1. OnAir `dc3a5eb10148600b6fa1bb66f28544b8068247d4` verarbeitete beide Paket- und Statuspfade im lokalen Ingest-Test. Das gemergte Image umfasst 1.022.348 Byte. ESP-Boot-Hash und MCUboot-App-Hash wurden geprüft. Das App-Image ist bei `0x10000` bytegleich enthalten.
 
 | Heltec-V3-Linkerbericht | Flash | Internes DRAM |
 | --- | ---: | ---: |
