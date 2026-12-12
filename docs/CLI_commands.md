@@ -376,7 +376,8 @@ Companion builds of boards whose `zephcore.yml` declares `capabilities: wifi: tr
 
 ## AX.25 UI in ZInkPacket
 
-The wired text CLI accepts `ax25 send SOURCE[-SSID] DEST[-SSID] TEXT`.
+In a Companion build with `CONFIG_ZEPHCORE_AX25=y`, the wired text CLI
+accepts `ax25 send SOURCE[-SSID] DEST[-SSID] TEXT`.
 Use uppercase alphanumeric callsigns of one to six characters and optional
 SSIDs from 0 to 15. The command creates an AX.25 UI frame with PID `F0`.
 Keep the complete command to 127 printable ASCII characters. A longer line
@@ -389,6 +390,8 @@ budget. If `radio.txband` is configured, the full occupied LoRa channel
 must fit within it.
 
 ## AX.25 Digipeating
+
+These commands are available in builds with AX.25 radio support.
 
 | Command | Description |
 | --- | --- |

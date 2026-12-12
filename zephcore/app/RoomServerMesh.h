@@ -127,7 +127,9 @@ class RoomServerMesh : public mesh::Mesh, public CommonCLICallbacks {
 protected:
   // ZEPHCORE: our Dispatcher asks for a duty-cycle percentage.
   mesh::TxBand getTxBand() const override { return _prefs.tx_band; }
+#if defined(CONFIG_ZEPHCORE_AX25)
   const char* getAx25DigiCall() const override { return _prefs.ax25_digi_call; }
+#endif
   uint8_t getDutyCyclePercent() const override {
     // Arduino formula: duty% = 100 / (af + 1). af=0 -> 100%, af=9 -> 10%.
     return zcDutyCyclePercent(_prefs.airtime_factor);

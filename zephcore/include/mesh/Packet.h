@@ -45,7 +45,13 @@ public:
   Packet();
 
   uint8_t header;
-  bool _zc_ax25_tx = false;  // ZEPHCORE: TX queue only, never on the wire.
+  // ZEPHCORE: AX.25 TX queue metadata, never on the wire.
+#if defined(CONFIG_ZEPHCORE_AX25)
+  bool _zc_ax25_tx = false;
+  bool isAx25Tx() const { return _zc_ax25_tx; }
+#else
+  constexpr bool isAx25Tx() const { return false; }
+#endif
   // ZEPHCORE: path_len stays uint8_t (the wire byte); upstream widened it to
   // uint16_t, which changes the wrap behaviour of the TRACE path arithmetic.
   uint16_t payload_len;

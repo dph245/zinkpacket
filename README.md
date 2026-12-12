@@ -19,13 +19,15 @@
 
 ---
 
-ZInkCore is based on [ZephCore 1.18.3](https://github.com/liquidraver/ZephCore),
+ZInkCore is based on [ZephCore 1.19.0](https://github.com/liquidraver/ZephCore),
 a [Zephyr RTOS](https://zephyrproject.org/) implementation of the
 [MeshCore](https://github.com/meshcore-dev/MeshCore/) LoRa mesh protocol.
 On the ThinkNode M1 Companion, ZInkCore adds an e-paper Status home, a passive
 Nearby repeater list, and a reader that opens incoming direct messages
 with their reception date, time and supported emoji.
-It works with MeshCore apps and nodes.
+It works with MeshCore apps and nodes. The default firmware is ZInkCore
+for MeshCore. The optional ZInkPacket profiles enable AX.25 from the same
+source tree. See the [build profiles](docs/ARCHITECTURE.md#45-dispatcher-scheduling).
 
 ## Get it on your device
 
@@ -34,7 +36,7 @@ or use the UF2 for your board and role. Copy it to the M1 bootloader drive.
 The [M1 e-paper guide](docs/THINKNODE_M1_EINK.md) covers the controls.
 The [build and flashing guide](docs/BUILDING.md) explains the formats for other boards.
 
-See the [0.2.6 release notes](releasenotes/RELEASE_NOTES_0.2.6-zinkcore.md) for changes
+See the [0.2.7 release notes](releasenotes/RELEASE_NOTES_0.2.7-zinkcore.md) for changes
 and the [project status](PROJECT_STATUS.md) for the local builds and validation.
 
 The [ZephCore web flasher](https://zephcore.meshcore.dev) distributes the

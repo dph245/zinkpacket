@@ -247,7 +247,15 @@ Path_len byte:
 
 ### 4.5 Dispatcher Scheduling
 
-ZInkPacket checks for AX.25 after the radio has accepted the LoRa packet and
+The default ZInkCore builds use the MeshCore dispatcher without the AX.25
+codec, parser, transmit state or AX.25 CLI. UART KISS, TCP KISS and the
+Hybrid Repeater select `CONFIG_ZEPHCORE_AX25` for their shared radio path.
+Custom builds can opt in to AX.25 radio support without a KISS transport.
+The plain Companion identifies as ZInkCore in `ver` and BLE Device Information.
+The BLE discovery name keeps its MeshCore prefix.
+
+With AX.25 radio support enabled, the dispatcher checks for AX.25 after the
+radio has accepted the LoRa packet and
 before allocating a MeshCore packet. A shifted AX.25 destination starts at
 `0x60` or higher. MeshCore version-0 headers are below `0x40` and follow the
 existing receive path. The AX.25 codec checks the address chain, frame format
@@ -261,6 +269,8 @@ and the Heltec verification.
 For TX the same Dispatcher queues MeshCore packets and encoded AX.25
 frames. AX.25 is passed to the existing LoRa send call with its own FCS.
 Both protocols share the TX lifecycle, CAD and estimated airtime accounting.
+A due forwarded MeshCore ACK or path reply uses priority 0. Frames at the
+same priority are selected in queue order among the frames already due.
 An optional local `radio.txband` setting applies to both protocols before TX.
 The Dispatcher checks the occupied channel using the active LoRa center frequency
 and modem bandwidth, including a temporary preset. The setting caps the shared
@@ -313,7 +323,10 @@ to the same Dispatcher. It accepts KISS port 0 Data and sends accepted
 AX.25 receptions back to the host without their on-air FCS. MeshCore
 continues on its existing BLE Companion link.
 
-The Heltec BLE profile also offers [KISS as a separate GATT service](ZINKPACKET_SPRINT_7.md).
+The Heltec V3 and T1000-E BLE profiles use the same
+[KISS GATT service](ZINKPACKET_SPRINT_7.md) alongside MeshCore NUS.
+The T1000-E profile uses USB CDC for its wired KISS port, with RX duty
+cycling off by default. Existing stored RX duty-cycle settings still apply.
 The KISS BLE and UART inputs keep independent decoders and queue into the
 same radio dispatcher. Valid AX.25 receptions are delivered to both.
 

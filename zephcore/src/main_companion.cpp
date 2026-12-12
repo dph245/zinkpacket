@@ -100,13 +100,12 @@ static void process_wa8ded_connect_text();
 static void process_kiss_rx();
 #endif
 
-#if ZEPHCORE_USB_STACK || IS_ENABLED(CONFIG_ZEPHCORE_AX25_LINK)
+#if IS_ENABLED(CONFIG_ZEPHCORE_AX25)
 #include <mesh/Ax25Address.h>
 #endif
 
 #if ZEPHCORE_USB_STACK
 #include <ZephyrUSBCDC.h>
-#include <zephpacket/ax25.h>
 #endif
 
 #if IS_ENABLED(CONFIG_ZEPHCORE_UI_DESIGN_JOYSTICK)
@@ -968,6 +967,7 @@ static bool ax25_uart_can_switch() { return kiss_uart_ready && kiss_uart.txIdle(
 #endif
 
 #if ZEPHCORE_USB_STACK
+#if IS_ENABLED(CONFIG_ZEPHCORE_AX25)
 static void ax25_uart_command(const char *command, char *reply)
 {
 	if (strcmp(command, "stats") == 0) {
@@ -1005,14 +1005,19 @@ static void ax25_uart_command(const char *command, char *reply)
 	}
 }
 
+#endif
+
 /* A USB text-CLI line. The reply is framed like the repeater's serial CLI
  * ("\r\n  -> <reply>\r\n") so web serial consoles render it the same. */
 static void companion_cli_run(const char *line)
 {
 	char reply[COMPANION_CLI_PREFIX_ROOM + CLI_REPLY_SIZE];
+#if IS_ENABLED(CONFIG_ZEPHCORE_AX25)
 	if (strncmp(line, "ax25 send ", 10) == 0 || strcmp(line, "ax25 stats") == 0) {
 		ax25_uart_command(line + 5, reply);
-	} else {
+	} else
+#endif
+	{
 		companion_mesh.handleCommand(line, 0, reply);
 	}
 	if (reply[0] != '\0') {

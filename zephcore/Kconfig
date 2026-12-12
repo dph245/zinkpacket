@@ -254,10 +254,18 @@ config ZEPHCORE_COMPANION_SERIAL
 	  On by default for a board without Bluetooth that names the chosen node
 	  (the LoRa-E5 mini): the UART is then its only companion link.
 
+config ZEPHCORE_AX25
+	bool "AX.25 radio support"
+	help
+	  Decode AX.25 and allow local diagnostics and transparent VIA forwarding.
+	  AX.25 transport profiles enable this automatically. Leave it off for
+	  a MeshCore-only ZInkCore image.
+
 config ZEPHCORE_AX25_KISS
 	bool "Use a dedicated UART for AX.25 KISS alongside BLE Companion"
 	depends on ZEPHCORE_ROLE_COMPANION && BT && UART_INTERRUPT_DRIVEN
 	depends on !ZEPHCORE_COMPANION_SERIAL && !ZEPHCORE_COMPANION_USB
+	select ZEPHCORE_AX25
 	help
 	  A binary-only port for port 0 Data frames, using the shared LoRa
 	  dispatcher. The UART must be separate from the console and shell.
@@ -273,6 +281,7 @@ config ZEPHCORE_AX25_KISS_BLE
 config ZEPHCORE_AX25_KISS_TCP
 	bool "AX.25 KISS on a separate TCP port"
 	depends on ZEPHCORE_COMPANION_WIFI && !BT
+	select ZEPHCORE_AX25
 	select ZVFS_EVENTFD
 	help
 	  A TCP KISS port for AX.25 alongside the separate MeshCore Companion
@@ -325,6 +334,7 @@ config ZEPHCORE_HYBRID_REPEATER
 	bool "Repeater with dual MQTT uplink and AX.25 host UART"
 	depends on ZEPHCORE_REPEATER_UPLINK && MQTT_LIB && UART_INTERRUPT_DRIVEN
 	depends on !UART_CONSOLE && !LOG && !PRINTK
+	select ZEPHCORE_AX25
 	help
 	  Add two independent MQTT sessions and the AX.25 KISS/WA8DED host
 	  to the repeater's single radio dispatcher.

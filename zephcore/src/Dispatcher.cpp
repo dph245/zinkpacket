@@ -1,4 +1,3 @@
-#include <mesh/Ax25Address.h>  // ZEPHCORE
 #include <mesh/Dispatcher.h>
 
 // ZEPHCORE: packet logging (MESH_PACKET_LOGGING) lives in the roles' logRx/logTx
@@ -12,10 +11,12 @@
 #include <zephyr/logging/log.h>
 LOG_MODULE_REGISTER(zephcore_dispatcher, CONFIG_ZEPHCORE_LORA_LOG_LEVEL);
 
+#if defined(CONFIG_ZEPHCORE_AX25)
 // ZEPHCORE: passive AX.25 diagnostics use the console, including in builds
 // without Zephyr logging. The radio adapter already filters LoRa CRC errors.
 #include <zephyr/sys/printk.h>
-#include <zephpacket/ax25.h>
+#include <mesh/Ax25Address.h>
+#endif
 
 namespace mesh {
 
@@ -165,17 +166,19 @@ uint32_t Dispatcher::getRxStuckDuration() const {
 }
 
 bool Dispatcher::isAdminPacket(const Packet* pkt) {
-  if (pkt->_zc_ax25_tx) return false;  // ZEPHCORE: AX.25 never uses the admin exemption
+  if (pkt->isAx25Tx()) return false;  // ZEPHCORE: AX.25 never uses the admin exemption
   uint8_t t = pkt->getPayloadType();
   return t == PAYLOAD_TYPE_REQ || t == PAYLOAD_TYPE_RESPONSE ||
          t == PAYLOAD_TYPE_ANON_REQ || t == PAYLOAD_TYPE_CONTROL;
 }
 
+#if defined(CONFIG_ZEPHCORE_AX25)
 // ZEPHCORE: use the same extended fallback for received and queued frames.
 static bool decodeAx25Fallback(ax25_result result, const uint8_t* raw, size_t length, ax25_frame& frame) {
   return (result == AX25_UNEXPECTED_INFORMATION || result == AX25_TRUNCATED) &&
       ax25_decode_extended(raw, length, &frame) == AX25_OK;
 }
+#endif
 
 void Dispatcher::loop() {
   // ZEPHCORE: noise-floor sampling, the radio stall watchdog and AGC hygiene run
@@ -189,7 +192,9 @@ void Dispatcher::loop() {
     if (_radio->isSendComplete()) {
       accountTx();  // ZEPHCORE: the same accounting for both protocols
       _radio->onSendFinished();
-      if (outbound->_zc_ax25_tx) {
+      // ZEPHCORE: AX.25 has its own counters and completion callback.
+#if defined(CONFIG_ZEPHCORE_AX25)
+      if (outbound->isAx25Tx()) {
         n_sent_ax25++;
 #if defined(CONFIG_ZEPHCORE_WA8DED)
         // ZEPHCORE: report the actual transmitted bytes, including any VIA H bit.
@@ -202,7 +207,9 @@ void Dispatcher::loop() {
         }
 #endif
         finishAx25LinkTx(outbound, true);  // ZEPHCORE: only a consumed TX_DONE starts T1
-      } else {
+      } else
+#endif
+      {
         logTx(outbound, 2 + outbound->getPathByteLen() + outbound->payload_len);
         if (outbound->isRouteFlood()) {
           n_sent_flood++;
@@ -219,10 +226,13 @@ void Dispatcher::loop() {
       // ZEPHCORE: a start accepted for this band may have gone on air even
       // when TX_DONE was lost. Keep the reservation and the pacing interval.
       if (outbound_duty_permille) accountTx();
-      if (!outbound->_zc_ax25_tx) {
-        logTxFail(outbound, 2 + outbound->getPathByteLen() + outbound->payload_len);
-      } else {
+#if defined(CONFIG_ZEPHCORE_AX25)
+      if (outbound->isAx25Tx()) {
         finishAx25LinkTx(outbound, false);  // ZEPHCORE: no successful TX verdict
+      } else
+#endif
+      {
+        logTxFail(outbound, 2 + outbound->getPathByteLen() + outbound->payload_len);
       }
 
       releasePacket(outbound);  // return to pool
@@ -341,6 +351,7 @@ bool Dispatcher::tryParsePacket(Packet* pkt, const uint8_t* raw, int len) {
   return true;  // success
 }
 
+#if defined(CONFIG_ZEPHCORE_AX25)
 // ZEPHCORE: only the first unmarked VIA address can authorize a repeat.
 void Dispatcher::digipeatAx25(const uint8_t* raw, size_t length, const ax25_frame& frame) {
   if (frame.address_count <= 2) return;
@@ -390,6 +401,7 @@ bool Dispatcher::handleAx25Rx(const uint8_t* raw, int len) {
   }
   return false;
 }
+#endif
 
 void Dispatcher::checkRecv() {
   // ZEPHCORE: drain the whole RX ring per call. The mesh thread wakes on a
@@ -404,11 +416,13 @@ void Dispatcher::checkRecv() {
       if (len <= 0) {
         break;  // ring empty
       }
+#if defined(CONFIG_ZEPHCORE_AX25)
       // ZEPHCORE: a shifted AX.25 callsign starts at 0x60 ('0') or higher.
       // Its first byte cannot be a supported MeshCore version-0 header.
       if ((raw[0] >> PH_VER_SHIFT) > PAYLOAD_VER_1 && handleAx25Rx(raw, len)) {
         continue;
       }
+#endif
       logRxRaw(_radio->getLastSNR(), _radio->getLastRSSI(), raw, len);
 
       pkt = _mgr->allocNew();
@@ -505,7 +519,7 @@ void Dispatcher::onLbtRefused(uint32_t now, int len, uint32_t rx_seq) {
       lbt_next_warn = now + getCADFailMaxDuration();
     }
   }
-  if (!outbound->_zc_ax25_tx) logTxFail(outbound, outbound->getRawLength());
+  if (!outbound->isAx25Tx()) logTxFail(outbound, outbound->getRawLength());
   // Due now: next_tx_time holds it, and checkSend() must keep seeing a due
   // packet to notice the reception end that reschedules the retry. Front of the
   // queue: it keeps its place ahead of equal-priority packets.
@@ -558,7 +572,7 @@ void Dispatcher::stampQueued(Packet* pkt, uint32_t delay_ms) {
 // startSendRaw(). Nothing at all unless CONFIG_ZEPHCORE_LBT_LOGGING.
 void Dispatcher::noteTxAttempt(const Packet* pkt, const char* outcome, uint32_t retry_ms) {
 #ifdef CONFIG_ZEPHCORE_LBT_LOGGING
-  if (pkt && pkt->_zc_ax25_tx) return;  // LBT packet log describes MeshCore headers.
+  if (pkt && pkt->isAx25Tx()) return;  // LBT packet log describes MeshCore headers.
   char buf[96];
   if (outcome == NULL) {
     if (_radio->formatLastTxAttempt(buf, sizeof(buf)) <= 0) {
@@ -700,7 +714,7 @@ void Dispatcher::checkSend() {
     int len = 0;
     uint8_t raw[MAX_TRANS_UNIT];
 
-    if (!outbound->_zc_ax25_tx) {
+    if (!outbound->isAx25Tx()) {
       raw[len++] = outbound->header;
       if (outbound->hasTransportCodes()) {
         memcpy(&raw[len], &outbound->transport_codes[0], 2); len += 2;
@@ -712,20 +726,28 @@ void Dispatcher::checkSend() {
 
     if (len + outbound->payload_len > MAX_TRANS_UNIT) {
       MESH_DEBUG_PRINTLN("%s Dispatcher::checkSend(): FATAL: Invalid packet queued... too long, len=%d", getLogDateTime(), len + outbound->payload_len);
+#if defined(CONFIG_ZEPHCORE_AX25)
       finishAx25LinkTx(outbound, false);  // ZEPHCORE
+#endif
       _mgr->free(outbound);
       outbound = NULL;
     } else {
       memcpy(&raw[len], outbound->payload, outbound->payload_len); len += outbound->payload_len;
       const uint32_t airtime = _radio->getEstAirtimeFor(len);
       // ZEPHCORE: recheck the active modem at transmit time, including after a retune.
-      const auto* tracked = outbound->_zc_ax25_tx ? findAx25LinkTx(outbound) : nullptr;
+#if defined(CONFIG_ZEPHCORE_AX25)
+      const auto* tracked = outbound->isAx25Tx() ? findAx25LinkTx(outbound) : nullptr;
       const uint32_t age = tracked ? now - tracked->enqueued : 0;
       const bool expired = tracked && tracked->lifetime &&
           (age >= tracked->lifetime || airtime >= tracked->lifetime - age);
+#else
+      constexpr bool expired = false;
+#endif
       if (expired || !txFrameAllowed(airtime)) {
         LOG_WRN("TX dropped: expired response or outside configured TX limits");
+#if defined(CONFIG_ZEPHCORE_AX25)
         finishAx25LinkTx(outbound, false);
+#endif
         _mgr->free(outbound);
         outbound = NULL;
         notifyTxQueued(0);
@@ -817,6 +839,7 @@ void Dispatcher::sendPacket(Packet* packet, uint8_t priority, uint32_t delay_mil
   }
 }
 
+#if defined(CONFIG_ZEPHCORE_AX25)
 // ZEPHCORE: queue the already encoded frame without a MeshCore header.
 bool Dispatcher::queueAx25(const uint8_t* frame, size_t length) {
   return !ax25_link_rx && queueAx25Frame(frame, length, nullptr);
@@ -903,12 +926,14 @@ bool Dispatcher::cancelAx25LinkTx(bool queuedOnly, uint8_t slot) {
 
 // ZEPHCORE: the AX.25 owner changes only at an idle boundary, independently of MeshCore.
 bool Dispatcher::ax25TxIdle() const {
-  if (outbound && outbound->_zc_ax25_tx) return false;
+  if (outbound && outbound->isAx25Tx()) return false;
   for (int i = 0; i < _mgr->getOutboundTotal(); ++i) {
-    if (_mgr->getOutboundByIdx(i)->_zc_ax25_tx) return false;
+    if (_mgr->getOutboundByIdx(i)->isAx25Tx()) return false;
   }
   return true;
 }
+
+#endif
 
 // Utility function -- handles the case where millis() wraps around back to zero
 //   2's complement arithmetic will handle any unsigned subtraction up to HALF the word size (32-bits in this case)

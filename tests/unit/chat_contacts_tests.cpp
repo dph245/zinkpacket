@@ -43,6 +43,8 @@ struct ChatMesh : BaseChatMesh {
     void onContactResponse(const ContactInfo&, const uint8_t*, uint8_t) override {}
     using BaseChatMesh::searchPeersByHash;
     bool forward = false;
+	mesh::TxBand txBand{};
+	mesh::TxBand getTxBand() const override { return txBand; }
     bool allowPacketForward(const mesh::Packet*) override { return forward; }
     bool repeated = false;
     bool isRepeatedText(const ContactInfo&, uint32_t) override { return repeated; }
@@ -310,7 +312,7 @@ TEST(repeated_text_ack_floods, "UNIT-CHAT-011",
 }
 
 TEST(flood_ack_path_priority, "UNIT-CHAT-012",
-     "A forwarded flooded ACK or path return is queued at priority 0; any other forwarded flood at its hop count") {
+     "Forwarded ACKs and path replies precede ordinary floods and share TX pacing with AX.25") {
     struct RecordingPool : StaticPoolPacketManager {
         std::vector<std::pair<uint8_t, uint8_t>> queued;   // payload type, priority
         void queueOutbound(mesh::Packet* p, uint8_t pri, uint32_t at) override {
@@ -322,6 +324,7 @@ TEST(flood_ack_path_priority, "UNIT-CHAT-012",
     Rng rng; Rtc rtc; Tables tables;
     ChatMesh mesh{radio, clock, rng, rtc, pool, tables};
     mesh.forward = true;
+	mesh.txBand = {902000000, 928000000, 90};
     uint8_t seed[SEED_SIZE]; memset(seed, 7, sizeof(seed));
     mesh.self_id.fromSeed(seed);
     mesh.begin();
@@ -342,4 +345,34 @@ TEST(flood_ack_path_priority, "UNIT-CHAT-012",
         if (q.first == PAYLOAD_TYPE_TXT_MSG) CHECK(q.second == 4);         // hop count after our hash is added
         else CHECK(q.second == 0);
     }
+
+	// Already encoded AX.25 UI frame with FCS.
+	const std::vector<uint8_t> ax25 = {
+		0xb4, 0xa0, 0xa4, 0xb0, 0x40, 0x40, 0xe0, 0xb4, 0xa0, 0xa8, 0x8a, 0xa6, 0xa8, 0x61,
+		0x03, 0xf0, 0x5a, 0x50, 0x52, 0x45, 0x46, 0x30, 0x37, 0x20, 0x41, 0x30, 0x31, 0xb1, 0xae,
+	};
+	CHECK(radio.sent.empty());
+	CHECK(mesh.queueAx25(ax25.data(), ax25.size()));
+	clock.now += 5000;  // all four frames are due
+	mesh.loop();
+	const uint8_t order[] = {PAYLOAD_TYPE_ACK, PAYLOAD_TYPE_PATH, 0xff, PAYLOAD_TYPE_TXT_MSG};
+	for (unsigned i = 0; i < sizeof(order); ++i) {
+		CHECK(radio.sent.size() == i + 1);
+		const auto& sent = radio.sent[i];
+		if (order[i] == 0xff) {
+			CHECK(sent == ax25);
+		} else {
+			CHECK(((sent[0] >> PH_TYPE_SHIFT) & PH_TYPE_MASK) == order[i]);
+		}
+		clock.now += 100;
+		radio.completion = true;
+		mesh.loop();
+		clock.now += 1021;
+		mesh.loop();
+		CHECK(radio.sent.size() == i + 1);
+		++clock.now;
+		mesh.loop();
+	}
+	CHECK(mesh.getNumSentAx25() == 1 && mesh.getNumSentFlood() == 3);
+	CHECK(mesh.getTotalAirTime() == 400 && pool.getFreeCount() == 32);
 }

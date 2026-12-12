@@ -33,7 +33,9 @@ mesh::Packet* StaticPoolPacketManager::allocNew() {
   init_pool();  // ZEPHCORE
   // ZEPHCORE: count the misses (getAllocFails()).
   mesh::Packet* pkt = unused.removeByIdx(0);  // just get first one (returns NULL if empty)
+#if defined(CONFIG_ZEPHCORE_AX25)
   if (pkt != NULL) pkt->_zc_ax25_tx = false;
+#endif
   if (pkt == NULL && alloc_fails < UINT32_MAX) alloc_fails++;
   return pkt;
 }

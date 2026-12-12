@@ -394,7 +394,6 @@ target_include_directories(app PRIVATE
 target_sources(app PRIVATE
   src/ContentionTracker.cpp
   src/Dispatcher.cpp
-  lib/ax25/ax25.c
   src/Identity.cpp
   src/Mesh.cpp
   src/Packet.cpp
@@ -920,6 +919,9 @@ else()
   message(STATUS "DFU zip generation: DISABLED (adafruit-nrfutil not found)")
 endif()
 
+if(CONFIG_ZEPHCORE_AX25)
+  target_sources(app PRIVATE lib/ax25/ax25.c)
+endif()
 if(CONFIG_ZEPHCORE_AX25_LINK)
   target_sources(app PRIVATE app/Ax25Link.cpp app/Ax25Digi.cpp)
 endif()

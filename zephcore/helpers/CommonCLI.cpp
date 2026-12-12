@@ -922,9 +922,13 @@ bool CommonCLI::handleGpsCmd(uint32_t sender_timestamp, const char* command, cha
 bool CommonCLI::handleRadioCmd(uint32_t sender_timestamp, const char* command, char* reply) {
 	if (memcmp(command, "get ", 4) == 0) {
 		const char* config = &command[4];
+#if defined(CONFIG_ZEPHCORE_AX25)
 		if (sender_timestamp == 0 && strcmp(config, "ax25.digi") == 0) {
 			snprintf(reply, CLI_REPLY_SIZE, "> %s", _prefs->ax25_digi_call[0] ? _prefs->ax25_digi_call : "off");
-		} else if (sender_timestamp == 0 && strcmp(config, "radio.txband") == 0) {
+			return true;
+		}
+#endif
+		if (sender_timestamp == 0 && strcmp(config, "radio.txband") == 0) {
 			const auto &band = _prefs->tx_band;
 			if (band.valid()) {
 				snprintf(reply, CLI_REPLY_SIZE, "> %u %u %u", (unsigned)band.low_hz,
@@ -990,6 +994,7 @@ bool CommonCLI::handleRadioCmd(uint32_t sender_timestamp, const char* command, c
 	}
 	if (memcmp(command, "set ", 4) == 0) {
 		const char* config = &command[4];
+#if defined(CONFIG_ZEPHCORE_AX25)
 		if (sender_timestamp == 0 && strncmp(config, "ax25.digi ", 10) == 0) {
 			const char *arg = config + 10;
 			ax25_address address{};
@@ -1003,7 +1008,10 @@ bool CommonCLI::handleRadioCmd(uint32_t sender_timestamp, const char* command, c
 			}
 			savePrefs();
 			strcpy(reply, "OK");
-		} else if (sender_timestamp == 0 && strncmp(config, "radio.txband ", 13) == 0) {
+			return true;
+		}
+#endif
+		if (sender_timestamp == 0 && strncmp(config, "radio.txband ", 13) == 0) {
 			mesh::TxBand band{};
 			if (mesh::parseTxBand(config + 13, band)) {
 				_prefs->tx_band = band;

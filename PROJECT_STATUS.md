@@ -7,6 +7,51 @@ liegen in `firmware/`. Die Änderungen stehen in den
 Dauerhafte Regeln stehen in [AGENTS.md](AGENTS.md). Bedienung, Implementierung und die
 bisherigen Ressourcenmessungen stehen in [docs/THINKNODE_M1_EINK.md](docs/THINKNODE_M1_EINK.md).
 
+## Gemeinsame Codebasis für ZInkCore und ZInkPacket
+
+Der lokale Integrationsbranch `codex/zinkcore-027-integration` setzt die
+42 ZInkPacket-Commits von `df146cc` auf ZInkCore `9d09bce` auf. Dieser
+Stand enthält den veröffentlichten Dateibaum von `0.2.7-zinkcore` und
+ZephCore 1.19.0. Der Anwender meldet für das veröffentlichte Image
+unauffälligen Companion-Betrieb mit fremden Companions, auch über ein bis
+zwei Hops.
+
+Standard-Companions behalten die ZInkCore-Kennung in `ver` und BLE Device
+Information. Die Paketfunkprofile wählen den AX.25-Funkpfad zur
+Compilezeit. Die bestehende T1000-E-BLE-KISS-Konfiguration ist im
+Integrationsbranch enthalten. Die veröffentlichten 0.2.6- und 0.2.7-Notizen
+entsprechen dort ihren Release-Ständen. Die Paketfunkänderungen stehen
+in den [unveröffentlichten Notizen](releasenotes/RELEASE_NOTES_0.2.8-zinkcore.md).
+
+Die Hostsuite bestand regulär und mit ASan, UBSan und LeakSanitizer
+jeweils 377/377 Fälle. `UNIT-CHAT-012` prüft die tatsächliche
+TX-Reihenfolge von Flood-ACK, Pfadantwort, AX.25 und normalem Flood bei
+gemeinsamer Airtime-Begrenzung. Alle 47 Board-Manifeste bestanden.
+Pristine-Builds mit Zephyr `add26c03d61f` und SDK 1.0.1:
+
+| Profil | Flash | Statisches RAM bzw. internes DRAM |
+| --- | ---: | ---: |
+| M1 Companion | 507212 B | 226784 B |
+| M1 Repeater | 303488 B | 92252 B |
+| M1 Room Server | 297356 B | 91804 B |
+| T-Echo Companion | 435908 B | 221856 B |
+| T1000-E Companion mit BLE/USB-KISS | 410636 B | 240280 B |
+| Heltec V3 Companion mit BLE/UART-KISS | 655668 B | 314160 B |
+| Heltec V3 Companion mit TCP-KISS | 882340 B | 362160 B |
+| Heltec V3 Hybrid-Repeater | 956804 B | 377928 B |
+
+Gegenüber dem veröffentlichten 0.2.7-Build belegt der M1 Companion
+1508 B zusätzliches Flash und 64 B zusätzliches statisches RAM. Das
+T1000-E-KISS-Profil liegt 1812 B Flash und 512 B statisches RAM über dem
+vorherigen Build bei `df146cc`. Das Hybrid-Profil lässt 2744 B Platz
+im Linker-DRAM-Segment.
+
+Kconfig, Compiler-Eingaben und ELF-Symbole wurden für die vier
+MeshCore-Profile geprüft. Für die AX.25-Profile wurde die jeweils
+aktivierte Implementierung im ELF geprüft. Geräteabnahme, ACK-Fallback
+unter gezielt fehlendem ACK sowie gleichzeitiger MeshCore-, AX.25- und
+MQTT-Betrieb des Integrationsstands stehen aus.
+
 ## Lokaler ZephCore-1.19.0-Teststand vom 11. Dezember 2026
 
 Der Testbranch `codex/zephcore-1.19.0-test` übernimmt den normalen ZInkCore-Stand
