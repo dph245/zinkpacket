@@ -313,7 +313,10 @@ to the same Dispatcher. It accepts KISS port 0 Data and sends accepted
 AX.25 receptions back to the host without their on-air FCS. MeshCore
 continues on its existing BLE Companion link.
 
-The Heltec BLE profile also offers [KISS as a separate GATT service](ZINKPACKET_SPRINT_7.md).
+The Heltec V3 and T1000-E BLE profiles use the same
+[KISS GATT service](ZINKPACKET_SPRINT_7.md) alongside MeshCore NUS.
+The T1000-E profile uses USB CDC for its wired KISS port, with RX duty
+cycling off by default. Existing stored RX duty-cycle settings still apply.
 The KISS BLE and UART inputs keep independent decoders and queue into the
 same radio dispatcher. Valid AX.25 receptions are delivered to both.
 
